@@ -27,21 +27,9 @@ public class SpringBeanScanner {
         "org.springframework.context.annotation.Configuration"
     );
     
-    private static final java.util.Map<Project, List<BeanInfo>> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-    
     public static List<BeanInfo> scanAllBeans(Project project) {
-        if (CACHE.containsKey(project)) {
-            return CACHE.get(project);
-        }
-        
-        List<BeanInfo> beanInfos = performScan(project);
-        CACHE.put(project, beanInfos);
-        
-        return beanInfos;
-    }
-    
-    public static void clearCache(Project project) {
-        CACHE.remove(project);
+        // 每次调用都重新扫描，确保实时更新
+        return performScan(project);
     }
     
     private static List<BeanInfo> performScan(Project project) {
@@ -55,15 +43,18 @@ public class SpringBeanScanner {
                     .findClass(annotation, GlobalSearchScope.allScope(project));
                 
                 if (annotationClass == null) {
+                    System.out.println("找不到注解类：" + annotation);
                     continue;
                 }
                 
                 // 搜索所有使用该注解的类
                 searchAnnotatedClasses(annotationClass, project, result);
             } catch (Exception e) {
-                // 忽略错误
+                e.printStackTrace();
             }
         }
+        
+        System.out.println("扫描到的 Bean 数量：" + result.size());
         
         // 排序
         return result.stream()
@@ -72,23 +63,28 @@ public class SpringBeanScanner {
     }
     
     private static void searchAnnotatedClasses(PsiClass annotationClass, Project project, List<BeanInfo> result) {
+        // 使用更大的搜索范围：整个项目和依赖项
         GlobalSearchScope scope = GlobalSearchScope.allScope(project);
         
-        // 使用 ReferencesSearch 查找所有引用
-        com.intellij.psi.search.searches.ReferencesSearch.search(annotationClass, scope).forEach(psiReference -> {
-            try {
-                PsiElement element = psiReference.getElement();
-                
-                // 向上查找包含的类
-                PsiClass clazz = findContainingClass(element);
-                
-                if (clazz != null && isValidBean(clazz)) {
-                    addBeanIfNotExists(clazz, result);
+        try {
+            // 方法 1：使用 ReferencesSearch（精确查找）
+            com.intellij.psi.search.searches.ReferencesSearch.search(annotationClass, scope).forEach(psiReference -> {
+                try {
+                    PsiElement element = psiReference.getElement();
+                    
+                    // 向上查找包含的类
+                    PsiClass clazz = findContainingClass(element);
+                    
+                    if (clazz != null && isValidBean(clazz)) {
+                        addBeanIfNotExists(clazz, result);
+                    }
+                } catch (Exception e) {
+                    // 忽略错误
                 }
-            } catch (Exception e) {
-                // 忽略错误
-            }
-        });
+            });
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
     
     private static PsiClass findContainingClass(PsiElement element) {
@@ -110,12 +106,10 @@ public class SpringBeanScanner {
     }
     
     private static boolean isValidBean(PsiClass clazz) {
-        // 跳过接口和抽象类
-        if (clazz.isInterface()) {
-            return false;
-        }
+        // 允许接口存在（例如 MyBatis Mapper 接口）
         
-        if (clazz.hasModifierProperty("abstract")) {
+        // 跳过抽象类（但允许接口）
+        if (!clazz.isInterface() && clazz.hasModifierProperty("abstract")) {
             return false;
         }
         
