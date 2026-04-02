@@ -1,9 +1,7 @@
 package com.xiaolin.testdemo.service;
 
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.*;
-import com.intellij.psi.search.FilenameIndex;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.util.containers.ContainerUtil;
 import com.xiaolin.testdemo.model.BeanInfo;
@@ -28,72 +26,54 @@ public class SpringBeanScanner {
     );
     
     public static List<BeanInfo> scanAllBeans(Project project) {
-        // 每次调用都重新扫描，确保实时更新
         return performScan(project);
     }
     
     private static List<BeanInfo> performScan(Project project) {
         List<BeanInfo> result = new ArrayList<>();
         
-        // 遍历所有 Spring 注解
         for (String annotation : SPRING_ANNOTATIONS) {
             try {
-                // 查找注解类
                 PsiClass annotationClass = JavaPsiFacade.getInstance(project)
                     .findClass(annotation, GlobalSearchScope.allScope(project));
                 
                 if (annotationClass == null) {
-                    System.out.println("找不到注解类：" + annotation);
                     continue;
                 }
                 
-                // 搜索所有使用该注解的类
                 searchAnnotatedClasses(annotationClass, project, result);
             } catch (Exception e) {
-                e.printStackTrace();
+                // 忽略异常
             }
         }
         
-        System.out.println("扫描到的 Bean 数量：" + result.size());
-        
-        // 排序
         return result.stream()
             .sorted((a, b) -> a.getSimpleName().compareTo(b.getSimpleName()))
             .collect(Collectors.toList());
     }
     
     private static void searchAnnotatedClasses(PsiClass annotationClass, Project project, List<BeanInfo> result) {
-        // 使用更大的搜索范围：整个项目和依赖项
         GlobalSearchScope scope = GlobalSearchScope.allScope(project);
         
-        try {
-            // 方法 1：使用 ReferencesSearch（精确查找）
-            com.intellij.psi.search.searches.ReferencesSearch.search(annotationClass, scope).forEach(psiReference -> {
-                try {
-                    PsiElement element = psiReference.getElement();
-                    
-                    // 向上查找包含的类
-                    PsiClass clazz = findContainingClass(element);
-                    
-                    if (clazz != null && isValidBean(clazz)) {
-                        addBeanIfNotExists(clazz, result);
-                    }
-                } catch (Exception e) {
-                    // 忽略错误
+        com.intellij.psi.search.searches.ReferencesSearch.search(annotationClass, scope).forEach(psiReference -> {
+            try {
+                PsiElement element = psiReference.getElement();
+                PsiClass clazz = findContainingClass(element);
+                
+                if (clazz != null && isValidBean(clazz)) {
+                    addBeanIfNotExists(clazz, result);
                 }
-            });
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+            } catch (Exception e) {
+                // 忽略异常
+            }
+        });
     }
     
     private static PsiClass findContainingClass(PsiElement element) {
-        // 直接获取包含的类
         if (element instanceof PsiClass) {
             return (PsiClass) element;
         }
         
-        // 向上查找父类
         PsiElement parent = element.getParent();
         while (parent != null) {
             if (parent instanceof PsiClass) {
@@ -106,32 +86,24 @@ public class SpringBeanScanner {
     }
     
     private static boolean isValidBean(PsiClass clazz) {
-        // 允许接口存在（例如 MyBatis Mapper 接口）
-        
-        // 跳过抽象类（但允许接口）
+        // 允许接口（如 MyBatis Mapper），跳过抽象类和匿名类
         if (!clazz.isInterface() && clazz.hasModifierProperty("abstract")) {
             return false;
         }
         
-        // 跳过匿名类
         if (clazz instanceof PsiAnonymousClass) {
             return false;
         }
         
-        // 检查全限定名
         String qualifiedName = clazz.getQualifiedName();
         if (qualifiedName == null) {
             return false;
         }
         
-        // 跳过 JDK 和 Spring 内部的类
-        if (qualifiedName.startsWith("java.") || 
-            qualifiedName.startsWith("javax.") || 
-            qualifiedName.startsWith("org.springframework.")) {
-            return false;
-        }
-        
-        return true;
+        // 跳过 JDK 和 Spring 内部类
+        return !(qualifiedName.startsWith("java.") || 
+                 qualifiedName.startsWith("javax.") || 
+                 qualifiedName.startsWith("org.springframework."));
     }
     
     private static void addBeanIfNotExists(PsiClass clazz, List<BeanInfo> result) {
@@ -144,13 +116,11 @@ public class SpringBeanScanner {
             }
         }
         
-        // 添加 Bean
-        String beanType = determineBeanType(clazz);
         result.add(new BeanInfo(
             clazz.getName(),
             qualifiedName,
             clazz,
-            beanType
+            determineBeanType(clazz)
         ));
     }
     
