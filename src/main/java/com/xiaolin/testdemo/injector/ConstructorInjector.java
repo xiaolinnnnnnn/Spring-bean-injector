@@ -42,7 +42,12 @@ public class ConstructorInjector {
                 }
                 
                 // 创建字段声明（private final）
-                PsiField field = createFinalField(psiClass, beanInfo);
+                String fieldName = beanInfo.getFieldName();
+                String typeName = beanInfo.getSimpleName();
+                String fieldText = "private final " + typeName + " " + fieldName + ";";
+                
+                PsiElementFactory factory = JavaPsiFacade.getElementFactory(psiClass.getProject());
+                PsiField field = factory.createFieldFromText(fieldText, psiClass);
                 
                 // 将字段添加到类中（添加到第一个字段之前，保持代码整洁）
                 PsiField firstField = getFirstField(psiClass);
@@ -52,8 +57,8 @@ public class ConstructorInjector {
                     psiClass.add(field);
                 }
                 
-                // 添加或更新 @RequiredArgsConstructor 注解
-                addOrUpdateNoArgsConstructorAnnotation(psiClass, project);
+                // 添加 @RequiredArgsConstructor 注解到类上
+                addRequiredArgsConstructorAnnotation(psiClass, project);
                 
                 // 添加 import 语句
                 addImportIfNecessary(psiClass, beanInfo.getQualifiedName(), project);
@@ -95,32 +100,13 @@ public class ConstructorInjector {
     }
     
     /**
-     * 创建 final 字段声明
-     * 
-     * @param psiClass 目标类
-     * @param beanInfo Bean 信息
-     * @return 创建的 PsiField 对象
-     */
-    private static PsiField createFinalField(PsiClass psiClass, BeanInfo beanInfo) {
-        PsiElementFactory factory = JavaPsiFacade.getElementFactory(psiClass.getProject());
-        String fieldName = beanInfo.getFieldName();
-        String typeName = beanInfo.getSimpleName();
-        
-        // 创建字段：private final String fieldName;
-        return factory.createFieldFromText(
-            String.format("private final %s %s;", typeName, fieldName),
-            psiClass
-        );
-    }
-    
-    /**
-     * 添加或更新 @RequiredArgsConstructor 注解
+     * 添加 @RequiredArgsConstructor 注解到类上
      * 如果已存在则不重复添加
      * 
      * @param psiClass 目标类
      * @param project IDEA 项目对象
      */
-    private static void addOrUpdateNoArgsConstructorAnnotation(PsiClass psiClass, Project project) {
+    private static void addRequiredArgsConstructorAnnotation(PsiClass psiClass, Project project) {
         PsiModifierList modifierList = psiClass.getModifierList();
         
         if (modifierList == null) {
@@ -130,16 +116,31 @@ public class ConstructorInjector {
         // 检查是否已有 @RequiredArgsConstructor 注解
         PsiAnnotation existingAnnotation = modifierList.findAnnotation(REQUIRED_ARGS_CONSTRUCTOR);
         
-        if (existingAnnotation == null) {
-            // 不存在则添加
-            PsiElementFactory factory = JavaPsiFacade.getElementFactory(project);
-            PsiAnnotation annotation = factory.createAnnotationFromText(
-                "@" + REQUIRED_ARGS_CONSTRUCTOR.substring(REQUIRED_ARGS_CONSTRUCTOR.lastIndexOf('.') + 1), 
-                psiClass
-            );
-            modifierList.add(annotation);
+        if (existingAnnotation != null) {
+            return; // 已存在，不重复添加
         }
-        // 如果已存在，不做任何操作
+        
+        // 不存在则添加 - 直接创建并添加到最前面
+        PsiElementFactory factory = JavaPsiFacade.getElementFactory(project);
+        
+        // 方法 1：尝试直接使用 createAnnotationFromText
+        try {
+            // 创建注解（不带换行）
+            PsiAnnotation annotation = factory.createAnnotationFromText("@RequiredArgsConstructor", psiClass);
+            
+            // 获取第一个元素（可能是 public 或其他修饰符）
+            PsiElement firstElement = modifierList.getFirstChild();
+            
+            if (firstElement != null) {
+                // 在第一个元素之前添加注解
+                modifierList.addBefore(annotation, firstElement);
+            } else {
+                // 如果没有其他元素，直接添加
+                modifierList.add(annotation);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
     
     /**

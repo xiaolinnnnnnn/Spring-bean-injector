@@ -41,8 +41,15 @@ public class FieldInjector {
                     return; // 已存在则不重复注入
                 }
                 
-                // 创建字段声明
-                PsiField field = createField(psiClass, beanInfo);
+                // 创建完整的字段声明（包含 @Autowired 注解）
+                String fieldName = beanInfo.getFieldName();
+                String typeName = beanInfo.getSimpleName();
+                
+                // 创建字段文本：@Autowired\nprivate TypeName fieldName;
+                String fieldText = "@Autowired\nprivate " + typeName + " " + fieldName + ";";
+                
+                PsiElementFactory factory = JavaPsiFacade.getElementFactory(psiClass.getProject());
+                PsiField field = factory.createFieldFromText(fieldText, psiClass);
                 
                 // 将字段添加到类中（添加到第一个字段之前，保持代码整洁）
                 PsiField firstField = getFirstField(psiClass);
@@ -51,9 +58,6 @@ public class FieldInjector {
                 } else {
                     psiClass.add(field);
                 }
-                
-                // 添加 @Autowired 注解
-                addAutowiredAnnotation(field, project);
                 
                 // 添加 import 语句
                 addImportIfNecessary(psiClass, beanInfo.getQualifiedName(), project);
@@ -92,37 +96,6 @@ public class FieldInjector {
     private static PsiField getFirstField(PsiClass psiClass) {
         PsiField[] fields = psiClass.getFields();
         return fields.length > 0 ? fields[0] : null;
-    }
-    
-    /**
-     * 创建字段声明
-     * 
-     * @param psiClass 目标类
-     * @param beanInfo Bean 信息
-     * @return 创建的 PsiField 对象
-     */
-    private static PsiField createField(PsiClass psiClass, BeanInfo beanInfo) {
-        PsiElementFactory factory = JavaPsiFacade.getElementFactory(psiClass.getProject());
-        String fieldName = beanInfo.getFieldName();
-        String typeName = beanInfo.getSimpleName();
-        
-        // 创建字段：private String fieldName;
-        return factory.createFieldFromText(
-            String.format("private %s %s;", typeName, fieldName),
-            psiClass
-        );
-    }
-    
-    /**
-     * 为字段添加 @Autowired 注解
-     * 
-     * @param field 目标字段
-     * @param project IDEA 项目对象
-     */
-    private static void addAutowiredAnnotation(PsiField field, Project project) {
-        PsiElementFactory factory = JavaPsiFacade.getElementFactory(project);
-        PsiAnnotation annotation = factory.createAnnotationFromText("@" + AUTOWIRED_ANNOTATION.substring(AUTOWIRED_ANNOTATION.lastIndexOf('.') + 1), field);
-        field.getModifierList().add(annotation);
     }
     
     /**
