@@ -23,21 +23,16 @@ public class FieldInjector {
                 
                 String fieldName = beanInfo.getFieldName();
                 String typeName = beanInfo.getSimpleName();
-                String fieldText = "@Autowired\nprivate " + typeName + " " + fieldName + ";";
                 
-                PsiElementFactory factory = JavaPsiFacade.getElementFactory(psiClass.getProject());
-                PsiField field = factory.createFieldFromText(fieldText, psiClass);
+                // 1. 在光标位置插入字段（使用 Document API）
+                insertFieldAtCaretPosition(project, editor, psiClass, typeName, fieldName);
                 
-                PsiField firstField = getFirstField(psiClass);
-                if (firstField != null) {
-                    psiClass.addBefore(field, firstField);
-                } else {
-                    psiClass.add(field);
-                }
+                // 2. 格式化代码
+                CodeStyleManager.getInstance(project).reformat(psiClass);
                 
+                // 3. 添加必要的导入
                 addImportIfNecessary(psiClass, beanInfo.getQualifiedName(), project);
                 addImportIfNecessary(psiClass, AUTOWIRED_ANNOTATION, project);
-                CodeStyleManager.getInstance(project).reformat(psiClass);
                 
             } catch (Exception e) {
                 e.printStackTrace();
@@ -47,6 +42,78 @@ public class FieldInjector {
     
     private static boolean fieldExists(PsiClass psiClass, BeanInfo beanInfo) {
         return psiClass.findFieldByName(beanInfo.getFieldName(), false) != null;
+    }
+    
+    /**
+     * 在光标位置插入字段（使用 Document API 精确定位）
+     */
+    private static void insertFieldAtCaretPosition(Project project, Editor editor, 
+                                                    PsiClass psiClass, String typeName, String fieldName) {
+        com.intellij.openapi.editor.Document document = editor.getDocument();
+        
+        // 获取光标所在行
+        int caretLine = editor.getCaretModel().getLogicalPosition().line;
+        
+        // 获取类的起始和结束位置
+        int classStartOffset = psiClass.getTextRange().getStartOffset();
+        int classEndOffset = psiClass.getTextRange().getEndOffset();
+        
+        // 计算目标行的偏移量
+        int insertOffset;
+        
+        if (caretLine >= document.getLineCount()) {
+            // 如果目标行超出范围，插入到类末尾
+            insertOffset = classEndOffset;
+        } else {
+            // 获取目标行的起始偏移量
+            int lineStartOffset = document.getLineStartOffset(caretLine);
+            
+            // 确保插入位置在类内部
+            if (lineStartOffset < classStartOffset) {
+                insertOffset = classStartOffset;
+            } else if (lineStartOffset > classEndOffset) {
+                insertOffset = classEndOffset;
+            } else {
+                insertOffset = lineStartOffset;
+            }
+        }
+        
+        // 获取该行的缩进
+        String indent = getLineIndent(document, insertOffset);
+        
+        // 构建要插入的字段文本（带缩进）
+        StringBuilder fieldText = new StringBuilder();
+        fieldText.append(indent).append("@Autowired\n");
+        fieldText.append(indent).append("private ").append(typeName).append(" ").append(fieldName).append(";\n");
+        
+        // 在 Document 中直接插入文本
+        document.insertString(insertOffset, fieldText.toString());
+    }
+    
+    /**
+     * 获取指定位置的行缩进
+     */
+    private static String getLineIndent(com.intellij.openapi.editor.Document document, int offset) {
+        if (offset >= document.getTextLength()) {
+            return "    "; // 默认 4 个空格缩进
+        }
+        
+        int lineStart = document.getLineStartOffset(document.getLineNumber(offset));
+        int lineEnd = document.getLineEndOffset(document.getLineNumber(offset));
+        
+        // 读取该行的前导空白字符作为缩进
+        StringBuilder indent = new StringBuilder();
+        for (int i = lineStart; i < lineEnd && i < document.getTextLength(); i++) {
+            char c = document.getCharsSequence().charAt(i);
+            if (c == ' ' || c == '\t') {
+                indent.append(c);
+            } else {
+                break;
+            }
+        }
+        
+        // 如果没有找到缩进，使用默认的 4 个空格
+        return indent.length() > 0 ? indent.toString() : "    ";
     }
     
     private static PsiField getFirstField(PsiClass psiClass) {
