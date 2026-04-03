@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "com.xiaolin"
-version = "1.0-SNAPSHOT"
+version = "1.0.0"
 
 repositories {
     //    mavenCentral()
@@ -22,8 +22,8 @@ repositories {
 intellijPlatform {
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = "241"
-            untilBuild = "243.*"
+            sinceBuild = "233"
+            untilBuild = "251.*"
         }
     }
 }
