@@ -1,4 +1,4 @@
-package com.xiaolin.testdemo.model;
+package com.xiaolin.beanInjector.model;
 
 import com.intellij.psi.PsiClass;
 

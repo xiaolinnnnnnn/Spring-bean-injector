@@ -1,4 +1,4 @@
-package com.xiaolin.testdemo.injector;
+package com.xiaolin.beanInjector.injector;
 
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
@@ -6,8 +6,8 @@ import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.*;
 import com.intellij.psi.codeStyle.CodeStyleManager;
-import com.xiaolin.testdemo.model.BeanInfo;
-import com.xiaolin.testdemo.util.PsiUtil;
+import com.xiaolin.beanInjector.model.BeanInfo;
+import com.xiaolin.beanInjector.util.PsiUtil;
 
 /**
  * 构造器注入器 - 使用 Lombok @RequiredArgsConstructor 注解进行构造器注入

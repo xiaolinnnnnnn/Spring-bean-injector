@@ -1,11 +1,11 @@
-package com.xiaolin.testdemo.service;
+package com.xiaolin.beanInjector.service;
 
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.*;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.searches.ReferencesSearch;
 import com.intellij.util.containers.ContainerUtil;
-import com.xiaolin.testdemo.model.BeanInfo;
+import com.xiaolin.beanInjector.model.BeanInfo;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -1,4 +1,4 @@
-package com.xiaolin.testdemo.util;
+package com.xiaolin.beanInjector.util;
 
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;

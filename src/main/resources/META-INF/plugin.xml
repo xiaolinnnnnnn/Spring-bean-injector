@@ -1,11 +1,11 @@
 <!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
 <idea-plugin>
     <!-- Unique identifier of the plugin. It should be FQN. It cannot be changed between the plugin versions. -->
-    <id>com.xiaolin.test-demo</id>
+    <id>com.xiaolin.beanInjector</id>
 
     <!-- Public plugin name should be written in Title Case.
          Guidelines: https://plugins.jetbrains.com/docs/marketplace/plugin-overview-page.html#plugin-name -->
-    <name>Spring Boot Bean Injector</name>
+    <name>Spring Bean Injector</name>
 
     <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
     <vendor email="2023571659@qq.com" url="https://github.com/shuaitongfan-dotcom">xiaolin</vendor>
@@ -14,22 +14,24 @@
          Simple HTML elements (text formatting, paragraphs, and lists) can be added inside of <![CDATA[ ]]> tag.
          Guidelines: https://plugins.jetbrains.com/docs/marketplace/plugin-overview-page.html#plugin-description -->
     <description><![CDATA[
-    <h1>Spring Boot Bean Injector</h1>
-    <p>A powerful IntelliJ IDEA plugin for automatically injecting Spring Beans into your classes.</p>
+    <h1>Spring Bean Injector</h1>
+    <p>本插件由小林开发</p>
+    <p>A IntelliJ IDEA plugin for automatically injecting Spring Beans into your classes.</p>
     
     <h2>Features:</h2>
     <ul>
+        <li><strong>Currently supported beans:</strong> Spring native beans and Mybatis's @Mapper</li>
         <li><strong>Field Injection:</strong> Inject beans using @Autowired annotation with a single click</li>
         <li><strong>Constructor Injection:</strong> Inject beans using Lombok's @RequiredArgsConstructor annotation with private final fields</li>
-        <li><strong>Smart Bean Scanning:</strong> Automatically scans all Spring components in your project</li>
+        <li><strong>Smart Bean Scanning:</strong> Automatically scan all Spring native Beans in the package of the current startup class of the project and its sub-packages</li>
         <li><strong>Search Functionality:</strong> Quick search to find the bean you need</li>
         <li><strong>Duplicate Prevention:</strong> Prevents duplicate field injection</li>
     </ul>
     
     <h2>How to Use:</h2>
     <ol>
-        <li>Right-click anywhere in a Java class file</li>
-        <li>Select "Injecting a bean in Spring Boot"</li>
+        <li>Use the shortcut Shift+D or right-click anywhere in a Java class file</li>
+        <li>Select "Injecting a bean in Spring"</li>
         <li>Choose between "Field Injection" or "Constructor injection"</li>
         <li>Search and select the bean you want to inject</li>
         <li>The plugin will automatically add the necessary annotations and imports</li>
@@ -37,8 +39,38 @@
     
     <h2>Requirements:</h2>
     <ul>
-        <li>Spring Boot project</li>
+        <li>Spring project</li>
         <li>Lombok (for constructor injection)</li>
+    </ul>
+    
+    <hr/>
+    
+    <h1>Spring Bean 注入器</h1>
+    <p>一款用于在类中自动注入 Spring Bean 的 IntelliJ IDEA 插件。</p>
+    
+    <h2>功能特性：</h2>
+    <ul>
+        <li><strong>当前支持的 Bean：</strong>Spring 原生 Bean 和 MyBatis 的 @Mapper 接口</li>
+        <li><strong>字段注入：</strong>一键使用 @Autowired 注解注入 Bean</li>
+        <li><strong>构造器注入：</strong>使用 Lombok 的 @RequiredArgsConstructor 注解进行私有最终字段注入</li>
+        <li><strong>智能 Bean 扫描：</strong>自动扫描项目启动类所在包及其子包下的所有 Spring 原生 Bean</li>
+        <li><strong>搜索功能：</strong>快速搜索找到你需要的 Bean</li>
+        <li><strong>重复注入防护：</strong>防止重复注入同一个 Bean</li>
+    </ul>
+    
+    <h2>使用方法：</h2>
+    <ol>
+        <li>使用快捷键 Shift+D 或在 Java 文件中右键点击</li>
+        <li>选择 "Injecting a bean in Spring"（注入 Spring Bean）</li>
+        <li>选择 "Field Injection"（字段注入）或 "Constructor injection"（构造器注入）</li>
+        <li>搜索并选择要注入的 Bean</li>
+        <li>插件会自动添加必要的注解和导入语句</li>
+    </ol>
+    
+    <h2>使用要求：</h2>
+    <ul>
+        <li>Spring 项目</li>
+        <li>Lombok（用于构造器注入）</li>
     </ul>
   ]]></description>
 
@@ -54,9 +86,9 @@
     </extensions>
     <actions>
         <!-- Spring Boot Bean 注入主菜单项 -->
-        <action id="com.xiaolin.testdemo.actions.SpringBeanInjectAction"
-                class="com.xiaolin.testdemo.actions.SpringBeanInjectAction"
-                text="Injecting a bean in Spring"
+        <action id="com.xiaolin.beanInjector.actions.SpringBeanInjectAction"
+                class="com.xiaolin.beanInjector.actions.SpringBeanInjectAction"
+                text="Injecting a Bean in Spring"
                 description="Inject Spring beans using Field or Constructor injection"
                 icon="/icons/bean.svg">
             <!-- 添加快捷键绑定 Shift+D -->

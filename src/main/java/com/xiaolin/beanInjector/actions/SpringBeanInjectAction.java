@@ -1,4 +1,4 @@
-package com.xiaolin.testdemo.actions;
+package com.xiaolin.beanInjector.actions;
 
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -14,13 +14,12 @@ import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.util.PsiTreeUtil;
-import com.xiaolin.testdemo.injector.ConstructorInjector;
-import com.xiaolin.testdemo.injector.FieldInjector;
-import com.xiaolin.testdemo.model.BeanInfo;
-import com.xiaolin.testdemo.ui.BeanSelectionDialog;
+import com.xiaolin.beanInjector.injector.ConstructorInjector;
+import com.xiaolin.beanInjector.injector.FieldInjector;
+import com.xiaolin.beanInjector.model.BeanInfo;
+import com.xiaolin.beanInjector.ui.BeanSelectionDialog;
 import org.jetbrains.annotations.NotNull;
 
-import javax.swing.*;
 import java.util.Arrays;
 import java.util.List;
 

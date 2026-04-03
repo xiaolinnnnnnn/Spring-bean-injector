@@ -35,7 +35,7 @@
 ## 📦 项目结构
 
 ```
-com.xiaolin.testdemo/
+com.xiaolin.beanInjector/
 ├── action/                        # Action 类（用户交互入口）
 │   ├── BeanInjectActionGroup.kt   # 主菜单项
 │   ├── FieldInjectionAction.kt    # 字段注入 Action

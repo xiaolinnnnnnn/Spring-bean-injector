@@ -22,8 +22,8 @@ repositories {
 intellijPlatform {
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = "233"
-            untilBuild = "251.*"
+            sinceBuild = "201"
+            untilBuild = "252.*"
         }
     }
 }

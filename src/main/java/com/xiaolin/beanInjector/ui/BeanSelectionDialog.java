@@ -1,20 +1,18 @@
-package com.xiaolin.testdemo.ui;
+package com.xiaolin.beanInjector.ui;
 
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
-import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.openapi.vfs.newvfs.BulkFileListener;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.ui.FormBuilder;
-import com.xiaolin.testdemo.model.BeanInfo;
-import com.xiaolin.testdemo.service.SpringBeanScanner;
+import com.xiaolin.beanInjector.model.BeanInfo;
+import com.xiaolin.beanInjector.service.SpringBeanScanner;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
