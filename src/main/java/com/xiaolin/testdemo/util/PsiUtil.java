@@ -85,4 +85,24 @@ public class PsiUtil {
     public static boolean fieldExists(PsiClass psiClass, String fieldName) {
         return psiClass.findFieldByName(fieldName, false) != null;
     }
+    
+    /**
+     * 从 PsiType 中解析 PsiClass
+     * 
+     * @param type PSI 类型
+     * @return 解析出的 PsiClass，如果无法解析则返回 null
+     */
+    public static PsiClass resolveClassInType(PsiType type) {
+        if (type == null) {
+            return null;
+        }
+        
+        // 如果是 PsiClassType，直接解析
+        if (type instanceof PsiClassType) {
+            PsiClassType classType = (PsiClassType) type;
+            return classType.resolve();
+        }
+        
+        return null;
+    }
 }

@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 
 /**
  * Spring Bean 扫描服务
+ * 支持：@Component, @Service, @Controller, @RestController, @Repository, @Configuration, @Mapper
  */
 public class SpringBeanScanner {
     
@@ -34,6 +35,7 @@ public class SpringBeanScanner {
     public static List<BeanInfo> scanAllBeans(Project project) {
         List<BeanInfo> result = new ArrayList<>();
         
+        // 1. 扫描 Spring 原生注解
         for (String annotation : SPRING_ANNOTATIONS) {
             try {
                 PsiClass annotationClass = JavaPsiFacade.getInstance(project)
@@ -47,6 +49,18 @@ public class SpringBeanScanner {
             } catch (Exception e) {
                 // 忽略异常
             }
+        }
+        
+        // 2. 扫描 MyBatis @Mapper 注解
+        try {
+            PsiClass mapperAnnotationClass = JavaPsiFacade.getInstance(project)
+                .findClass("org.apache.ibatis.annotations.Mapper", GlobalSearchScope.allScope(project));
+            
+            if (mapperAnnotationClass != null) {
+                scanMapperClasses(mapperAnnotationClass, project, result);
+            }
+        } catch (Exception e) {
+            // 忽略异常
         }
         
         return result.stream()
@@ -159,5 +173,44 @@ public class SpringBeanScanner {
             }
         }
         return "Component";
+    }
+    
+    /**
+     * 扫描 MyBatis Mapper 接口
+     */
+    private static void scanMapperClasses(PsiClass mapperAnnotation, Project project, List<BeanInfo> result) {
+        GlobalSearchScope scope = GlobalSearchScope.allScope(project);
+        
+        ReferencesSearch.search(mapperAnnotation, scope).forEach(psiReference -> {
+            try {
+                PsiElement element = psiReference.getElement();
+                PsiClass clazz = findContainingClass(element);
+                
+                if (clazz != null && clazz.isInterface()) {
+                    String qualifiedName = clazz.getQualifiedName();
+                    if (qualifiedName != null && !qualifiedName.startsWith("java.")) {
+                        // 检查是否已存在
+                        boolean exists = false;
+                        for (BeanInfo beanInfo : result) {
+                            if (beanInfo.getQualifiedName().equals(qualifiedName)) {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        
+                        if (!exists) {
+                            result.add(new BeanInfo(
+                                clazz.getName(),
+                                qualifiedName,
+                                clazz,
+                                "Mapper"
+                            ));
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                // 忽略异常
+            }
+        });
     }
 }
