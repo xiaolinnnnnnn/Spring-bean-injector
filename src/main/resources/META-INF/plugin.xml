@@ -58,7 +58,7 @@
                 class="com.xiaolin.testdemo.actions.SpringBeanInjectAction"
                 text="Injecting a bean in Spring"
                 description="Inject Spring beans using Field or Constructor injection"
-                icon="AllIcons.General.Add">
+                icon="/icons/bean.svg">
             <!-- 添加快捷键绑定 Shift+D -->
             <keyboard-shortcut keymap="$default" first-keystroke="shift D"/>
             
