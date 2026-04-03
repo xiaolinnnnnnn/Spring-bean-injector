@@ -1,5 +1,8 @@
 package com.xiaolin.testdemo.ui;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.ui.components.JBList;
@@ -7,6 +10,7 @@ import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.ui.FormBuilder;
 import com.xiaolin.testdemo.model.BeanInfo;
 import com.xiaolin.testdemo.service.SpringBeanScanner;
+import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -16,111 +20,97 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Bean 选择对话框
- * 提供搜索功能，让用户选择要注入的 Bean
+ * Bean 选择对话框（优化的异步加载版本）
  * 
- * UI 设计遵循 IntelliJ 官方规范：
- * - 使用 JBList、JBScrollPane 等 IDEA 原生组件
- * - 支持速度搜索（SpeedSearch）
- * - 响应式布局
+ * 使用 IntelliJ 官方的 Task.Backgroundable + 正确的 UI 更新策略
  */
 public class BeanSelectionDialog extends DialogWrapper {
     
-    /**
-     * Bean 列表模型
-     */
     private DefaultListModel<BeanInfo> listModel;
-    
-    /**
-     * Bean 列表组件
-     */
     private JBList<BeanInfo> beanList;
-    
-    /**
-     * 搜索文本框
-     */
     private JTextField searchField;
-    
-    /**
-     * 所有 Bean 的原始列表（用于过滤）
-     */
     private List<BeanInfo> allBeans;
-    
-    /**
-     * 当前选中的 Bean
-     */
     private BeanInfo selectedBean;
-    
-    /**
-     * 项目对象
-     */
     private final Project project;
+    private boolean dataLoaded = false;
     
-    /**
-     * 构造函数
-     * @param project IDEA 项目对象
-     */
     public BeanSelectionDialog(Project project) {
-        super(project, true); // true 表示模态对话框
+        super(project, true);
         this.project = project;
         setTitle("Select Bean to Inject");
         init();
     }
     
-    /**
-     * 创建对话框的中心面板
-     * @return 中心面板组件
-     */
     @Override
     protected JComponent createCenterPanel() {
         JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
         mainPanel.setPreferredSize(new Dimension(600, 400));
         
-        // 扫描所有 Spring Beans（异步加载，提高响应速度）
-        loadBeans();
+        // 先创建空的列表模型和 UI（保证对话框立即显示）
+        listModel = new DefaultListModel<>();
         
         // 创建搜索框
         searchField = createSearchField();
         
-        // 创建 Bean 列表
-        beanList = createBeanList();
+        // 创建 Bean 列表（绑定到空模型）
+        beanList = new JBList<>(listModel);
+        beanList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         
-        // 使用 FormBuilder 构建表单布局（符合 IDEA UI 规范）
+        // 使用 FormBuilder 构建表单布局
         FormBuilder formBuilder = FormBuilder.createFormBuilder();
         formBuilder.addLabeledComponent("Search:", searchField, 0, false);
         formBuilder.addComponentFillVertically(new JBScrollPane(beanList), 0);
         
         mainPanel.add(formBuilder.getPanel(), BorderLayout.CENTER);
         
+        // UI 显示后立即启动后台加载
+        SwingUtilities.invokeLater(this::loadBeansAsync);
+        
         return mainPanel;
     }
     
     /**
-     * 加载所有 Spring Beans
-     * 使用缓存机制提高性能
+     * 异步加载所有 Spring Beans
+     * 关键：在对话框显示后执行，不阻塞 UI
      */
-    private void loadBeans() {
-        // 从服务中获取所有 Bean
-        allBeans = SpringBeanScanner.scanAllBeans(project);
-        
-        // 初始化列表模型
-        listModel = new DefaultListModel<>();
-        if (allBeans != null) {
-            for (BeanInfo bean : allBeans) {
-                listModel.addElement(bean);
+    private void loadBeansAsync() {
+        new Task.Backgroundable(project, "Scanning Spring Beans", true) {
+            private List<BeanInfo> beans;
+            
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                indicator.setIndeterminate(true);
+                beans = SpringBeanScanner.scanAllBeans(project);
             }
-        }
+            
+            @Override
+            public void onSuccess() {
+                // 确保在 EDT 线程更新
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (beans != null && !beans.isEmpty()) {
+                        allBeans = beans;
+                        dataLoaded = true;
+                        
+                        // 清空并填充数据
+                        listModel.clear();
+                        for (BeanInfo bean : allBeans) {
+                            listModel.addElement(bean);
+                        }
+                        
+                        // 设置选中
+                        if (listModel.getSize() > 0) {
+                            beanList.setSelectedIndex(0);
+                        }
+                    }
+                });
+            }
+        }.queue();
     }
     
-    /**
-     * 创建搜索文本框
-     * 支持实时过滤和速度搜索
-     * @return 搜索文本框
-     */
     private JTextField createSearchField() {
         JTextField textField = new JTextField();
+        textField.putClientProperty("JTextField.placeholderText", "Type to search...");
         
-        // 添加文档监听器，实现实时过滤
         textField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
@@ -141,60 +131,51 @@ public class BeanSelectionDialog extends DialogWrapper {
         return textField;
     }
     
-    /**
-     * 创建 Bean 列表组件
-     * 使用 IDEA 原生的 JBList 组件
-     * @return Bean 列表
-     */
     private JBList<BeanInfo> createBeanList() {
         beanList = new JBList<>(listModel);
         beanList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        beanList.setSelectedIndex(0);
-        
         return beanList;
     }
     
-    /**
-     * 根据搜索文本过滤 Bean 列表
-     */
     private void filterBeans() {
+        // 数据还没加载时，不处理过滤
+        if (!dataLoaded || allBeans == null) {
+            return;
+        }
+        
         String searchText = searchField.getText().toLowerCase().trim();
         
-        // 清空列表
+        // 清空当前列表
         listModel.clear();
         
-        // 根据搜索文本过滤
-        if (allBeans != null) {
+        if (searchText.isEmpty()) {
+            // 显示所有 beans
+            for (BeanInfo bean : allBeans) {
+                listModel.addElement(bean);
+            }
+        } else {
+            // 过滤 beans
             List<BeanInfo> filtered = allBeans.stream()
-                .filter(bean -> {
-                    if (searchText.isEmpty()) {
-                        return true;
-                    }
-                    // 支持按类名、全限定名、类型搜索
-                    return bean.getSimpleName().toLowerCase().contains(searchText) ||
-                           bean.getQualifiedName().toLowerCase().contains(searchText) ||
-                           bean.getBeanType().toLowerCase().contains(searchText);
-                })
+                .filter(bean -> bean.getSimpleName().toLowerCase().contains(searchText) ||
+                       bean.getQualifiedName().toLowerCase().contains(searchText) ||
+                       bean.getBeanType().toLowerCase().contains(searchText))
                 .collect(Collectors.toList());
             
-            // 重新填充列表
             for (BeanInfo bean : filtered) {
                 listModel.addElement(bean);
             }
         }
+        
+        // 设置选中第一个
+        if (listModel.getSize() > 0) {
+            beanList.setSelectedIndex(0);
+        }
     }
     
-    /**
-     * 获取用户选中的 Bean
-     * @return 选中的 BeanInfo 对象
-     */
     public BeanInfo getSelectedBean() {
         return selectedBean;
     }
     
-    /**
-     * 用户点击 OK 按钮时的回调
-     */
     @Override
     protected void doOKAction() {
         BeanInfo selected = beanList.getSelectedValue();

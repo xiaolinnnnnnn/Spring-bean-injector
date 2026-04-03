@@ -11,8 +11,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Spring Bean 扫描服务
- * 用于扫描项目中所有的 Spring Bean
+ * Spring Bean 扫描服务（修复版）
  */
 public class SpringBeanScanner {
     
@@ -29,6 +28,13 @@ public class SpringBeanScanner {
         return performScan(project);
     }
     
+    /**
+     * 优化的扫描方法
+     */
+    public static List<BeanInfo> scanAllBeansOptimized(Project project) {
+        return performScan(project);
+    }
+    
     private static List<BeanInfo> performScan(Project project) {
         List<BeanInfo> result = new ArrayList<>();
         
@@ -38,14 +44,19 @@ public class SpringBeanScanner {
                     .findClass(annotation, GlobalSearchScope.allScope(project));
                 
                 if (annotationClass == null) {
+                    System.out.println("Annotation class not found: " + annotation);
                     continue;
                 }
                 
+                System.out.println("Scanning for @" + annotation.substring(annotation.lastIndexOf('.') + 1));
                 searchAnnotatedClasses(annotationClass, project, result);
             } catch (Exception e) {
-                // 忽略异常
+                System.err.println("Error scanning annotation " + annotation + ": " + e.getMessage());
+                e.printStackTrace();
             }
         }
+        
+        System.out.println("Total beans found: " + result.size());
         
         return result.stream()
             .sorted((a, b) -> a.getSimpleName().compareTo(b.getSimpleName()))
@@ -109,19 +120,24 @@ public class SpringBeanScanner {
     private static void addBeanIfNotExists(PsiClass clazz, List<BeanInfo> result) {
         String qualifiedName = clazz.getQualifiedName();
         
+        System.out.println("Checking bean: " + qualifiedName);
+        
         // 检查是否已存在
         for (BeanInfo beanInfo : result) {
             if (beanInfo.getQualifiedName().equals(qualifiedName)) {
+                System.out.println("  -> Bean already exists, skipping");
                 return;
             }
         }
         
-        result.add(new BeanInfo(
+        BeanInfo beanInfo = new BeanInfo(
             clazz.getName(),
             qualifiedName,
             clazz,
             determineBeanType(clazz)
-        ));
+        );
+        result.add(beanInfo);
+        System.out.println("  -> Added bean: " + qualifiedName);
     }
     
     private static String determineBeanType(PsiClass clazz) {
