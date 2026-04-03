@@ -153,6 +153,9 @@ public class BeanSelectionDialog extends DialogWrapper {
             
             // 清空搜索框，确保显示完整列表
             searchField.setText("");
+        } else {
+            // 没有缓存时，显示加载中状态
+            updateStatus("Scanning beans...");
         }
         
         // 无论是否有缓存，都在后台异步重新扫描（检测变化）
@@ -196,7 +199,7 @@ public class BeanSelectionDialog extends DialogWrapper {
             public void onSuccess() {
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (newBeans != null) {
-                        // 检查是否有变化
+                        // 检查是否有变化（相对于旧缓存）
                         boolean hasChanges = checkForChanges(newBeans);
                         
                         // 更新缓存
@@ -207,15 +210,19 @@ public class BeanSelectionDialog extends DialogWrapper {
                         allBeans = newBeans;
                         dataLoaded = true;
                         
-                        // 根据是否有变化决定如何更新 UI
-                        if (hasChanges) {
-                            // 有变化，重新应用搜索过滤
+                        // 关键修复：无论是首次加载还是更新，都要显示 Bean 列表
+                        // 如果有变化，重新应用搜索过滤；如果没有变化或首次加载，直接显示所有 beans
+                        if (hasChanges && !searchField.getText().isEmpty()) {
+                            // 有变化且搜索框不为空，应用过滤
                             updateAndFilterBeanList(allBeans);
-                            String message = "Updated: " + allBeans.size() + " beans";
-                            updateStatus(message);
+                            updateStatus("Updated: " + allBeans.size() + " beans");
                         } else {
-                            // 无变化，只更新状态文本，保持当前显示
-                            updateStatus("Up to date (" + allBeans.size() + " beans)");
+                            // 无变化或搜索框为空，直接显示所有 beans
+                            displayBeanList(allBeans);
+                            String message = hasChanges ? 
+                                "Updated: " + allBeans.size() + " beans" : 
+                                allBeans.size() + " beans found";
+                            updateStatus(message);
                         }
                         
                         if (listModel.getSize() > 0) {
