@@ -3,6 +3,7 @@ package com.xiaolin.testdemo.service;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.*;
 import com.intellij.psi.search.GlobalSearchScope;
+import com.intellij.psi.search.searches.ReferencesSearch;
 import com.intellij.util.containers.ContainerUtil;
 import com.xiaolin.testdemo.model.BeanInfo;
 
@@ -11,7 +12,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Spring Bean 扫描服务（修复版）
+ * Spring Bean 扫描服务
  */
 public class SpringBeanScanner {
     
@@ -24,18 +25,13 @@ public class SpringBeanScanner {
         "org.springframework.context.annotation.Configuration"
     );
     
-    public static List<BeanInfo> scanAllBeans(Project project) {
-        return performScan(project);
-    }
-    
     /**
-     * 优化的扫描方法
+     * 扫描项目中所有的 Spring Bean
+     * 
+     * @param project 项目对象
+     * @return Bean 信息列表
      */
-    public static List<BeanInfo> scanAllBeansOptimized(Project project) {
-        return performScan(project);
-    }
-    
-    private static List<BeanInfo> performScan(Project project) {
+    public static List<BeanInfo> scanAllBeans(Project project) {
         List<BeanInfo> result = new ArrayList<>();
         
         for (String annotation : SPRING_ANNOTATIONS) {
@@ -44,29 +40,27 @@ public class SpringBeanScanner {
                     .findClass(annotation, GlobalSearchScope.allScope(project));
                 
                 if (annotationClass == null) {
-                    System.out.println("Annotation class not found: " + annotation);
                     continue;
                 }
                 
-                System.out.println("Scanning for @" + annotation.substring(annotation.lastIndexOf('.') + 1));
                 searchAnnotatedClasses(annotationClass, project, result);
             } catch (Exception e) {
-                System.err.println("Error scanning annotation " + annotation + ": " + e.getMessage());
-                e.printStackTrace();
+                // 忽略异常
             }
         }
-        
-        System.out.println("Total beans found: " + result.size());
         
         return result.stream()
             .sorted((a, b) -> a.getSimpleName().compareTo(b.getSimpleName()))
             .collect(Collectors.toList());
     }
     
+    /**
+     * 搜索标注了特定注解的类
+     */
     private static void searchAnnotatedClasses(PsiClass annotationClass, Project project, List<BeanInfo> result) {
         GlobalSearchScope scope = GlobalSearchScope.allScope(project);
         
-        com.intellij.psi.search.searches.ReferencesSearch.search(annotationClass, scope).forEach(psiReference -> {
+        ReferencesSearch.search(annotationClass, scope).forEach(psiReference -> {
             try {
                 PsiElement element = psiReference.getElement();
                 PsiClass clazz = findContainingClass(element);
@@ -80,6 +74,9 @@ public class SpringBeanScanner {
         });
     }
     
+    /**
+     * 查找包含的类
+     */
     private static PsiClass findContainingClass(PsiElement element) {
         if (element instanceof PsiClass) {
             return (PsiClass) element;
@@ -96,6 +93,9 @@ public class SpringBeanScanner {
         return null;
     }
     
+    /**
+     * 验证是否是有效的 Bean
+     */
     private static boolean isValidBean(PsiClass clazz) {
         // 允许接口（如 MyBatis Mapper），跳过抽象类和匿名类
         if (!clazz.isInterface() && clazz.hasModifierProperty("abstract")) {
@@ -117,29 +117,30 @@ public class SpringBeanScanner {
                  qualifiedName.startsWith("org.springframework."));
     }
     
+    /**
+     * 添加 Bean（如果不存在）
+     */
     private static void addBeanIfNotExists(PsiClass clazz, List<BeanInfo> result) {
         String qualifiedName = clazz.getQualifiedName();
-        
-        System.out.println("Checking bean: " + qualifiedName);
         
         // 检查是否已存在
         for (BeanInfo beanInfo : result) {
             if (beanInfo.getQualifiedName().equals(qualifiedName)) {
-                System.out.println("  -> Bean already exists, skipping");
                 return;
             }
         }
         
-        BeanInfo beanInfo = new BeanInfo(
+        result.add(new BeanInfo(
             clazz.getName(),
             qualifiedName,
             clazz,
             determineBeanType(clazz)
-        );
-        result.add(beanInfo);
-        System.out.println("  -> Added bean: " + qualifiedName);
+        ));
     }
     
+    /**
+     * 确定 Bean 类型
+     */
     private static String determineBeanType(PsiClass clazz) {
         for (PsiAnnotation annotation : clazz.getAnnotations()) {
             String qualifiedName = annotation.getQualifiedName();

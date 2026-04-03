@@ -87,7 +87,6 @@ public class BeanSelectionDialog extends DialogWrapper {
     
     /**
      * 异步加载所有 Spring Beans
-     * 关键：在对话框显示后执行，不阻塞 UI
      */
     private void loadBeansAsync() {
         new Task.Backgroundable(project, "Scanning Spring Beans", true) {
@@ -101,22 +100,18 @@ public class BeanSelectionDialog extends DialogWrapper {
             
             @Override
             public void onSuccess() {
-                // 确保在 EDT 线程更新
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (beans != null && !beans.isEmpty()) {
                         allBeans = beans;
                         dataLoaded = true;
                         
-                        // 清空并填充数据
                         listModel.clear();
                         for (BeanInfo bean : allBeans) {
                             listModel.addElement(bean);
                         }
                         
-                        // 更新状态
                         updateStatus(allBeans.size() + " beans found");
                         
-                        // 设置选中
                         if (listModel.getSize() > 0) {
                             beanList.setSelectedIndex(0);
                         }
@@ -134,7 +129,7 @@ public class BeanSelectionDialog extends DialogWrapper {
             }
         }.queue();
     }
-    
+
     /**
      * 更新状态文本
      */
