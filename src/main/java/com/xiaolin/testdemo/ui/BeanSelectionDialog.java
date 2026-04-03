@@ -1,10 +1,15 @@
 package com.xiaolin.testdemo.ui;
 
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.VirtualFileManager;
+import com.intellij.openapi.vfs.newvfs.BulkFileListener;
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.ui.FormBuilder;
@@ -17,18 +22,20 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
- * Bean 选择对话框（优化的异步加载版本）
+ * Bean 选择对话框（优化版本 - 带缓存和智能刷新）
  * 
  * 特性：
- * 1. 异步加载 Spring Beans，不阻塞 UI
- * 2. 实时搜索过滤
- * 3. 加载状态提示
- * 4. 键盘导航支持
+ * 1. 应用级缓存 - 首次加载后缓存 Bean 列表，避免重复扫描
+ * 2. VFS 监听器 - 监听文件变化自动检测 Bean 增删改
+ * 3. 智能刷新 - 仅在检测到变化时更新 UI
+ * 4. 后台异步更新 - 不阻塞 UI 线程
+ * 5. 实时搜索过滤 - 快速响应搜索输入
  * 
- * 使用 IntelliJ 官方的 Task.Backgroundable + 正确的 UI 更新策略
+ * 使用 IntelliJ 官方的消息总线和 BulkFileListener 实现文件变化监听
  */
 public class BeanSelectionDialog extends DialogWrapper {
     
@@ -40,6 +47,50 @@ public class BeanSelectionDialog extends DialogWrapper {
     private final Project project;
     private volatile boolean dataLoaded = false;
     private JLabel statusLabel;
+    
+    /**
+     * 应用级缓存 - 存储最后一次扫描的 Bean 列表
+     * 使用静态变量在同一个 IDE 实例的所有对话框之间共享
+     */
+    private static CachedBeanData cachedData = new CachedBeanData();
+    
+    /**
+     * 标记当前对话框是否已经注册了文件变化监听器
+     */
+    private final AtomicBoolean listenerRegistered = new AtomicBoolean(false);
+    
+    /**
+     * 标记缓存是否需要刷新
+     */
+    private volatile boolean cacheDirty = false;
+    
+    /**
+     * 缓存数据类 - 持有 Bean 列表和时间戳
+     */
+    private static class CachedBeanData {
+        private volatile List<BeanInfo> beans;
+        private volatile long lastScanTime;
+        private final Object lock = new Object();
+        
+        public List<BeanInfo> getBeans() {
+            return beans;
+        }
+        
+        public void setBeans(List<BeanInfo> newBeans) {
+            synchronized (lock) {
+                this.beans = newBeans;
+                this.lastScanTime = System.currentTimeMillis();
+            }
+        }
+        
+        public boolean hasCache() {
+            return beans != null && !beans.isEmpty();
+        }
+        
+        public long getLastScanTime() {
+            return lastScanTime;
+        }
+    }
 
     public BeanSelectionDialog(Project project) {
         super(project, true);
@@ -79,38 +130,93 @@ public class BeanSelectionDialog extends DialogWrapper {
         
         mainPanel.add(formBuilder.getPanel(), BorderLayout.CENTER);
         
-        // UI 显示后立即启动后台加载
-        SwingUtilities.invokeLater(this::loadBeansAsync);
+        // UI 显示后立即启动后台加载（优先使用缓存）
+        SwingUtilities.invokeLater(this::loadBeansWithCache);
+        
+        // 注册文件变化监听器
+        registerFileChangeListener();
         
         return mainPanel;
     }
     
     /**
-     * 异步加载所有 Spring Beans
+     * 加载 Bean 列表（优先使用缓存，同时检查是否需要刷新）
      */
-    private void loadBeansAsync() {
+    private void loadBeansWithCache() {
+        // 首先检查是否有缓存数据
+        if (cachedData.hasCache()) {
+            // 立即显示缓存数据
+            allBeans = cachedData.getBeans();
+            dataLoaded = true;
+            displayBeanList(allBeans);
+            updateStatus("Showing cached beans (" + allBeans.size() + " beans)");
+            
+            // 清空搜索框，确保显示完整列表
+            searchField.setText("");
+        }
+        
+        // 无论是否有缓存，都在后台异步重新扫描（检测变化）
+        scanBeansInBackground();
+    }
+    
+    /**
+     * 在后台刷新 Bean 列表（当检测到文件变化时）
+     */
+    private void refreshBeansInBackground() {
+        updateStatus("Checking for changes...");
+        scanBeansInBackground();
+    }
+    
+    /**
+     * 在后台异步扫描 Bean
+     */
+    private void scanBeansInBackground() {
         new Task.Backgroundable(project, "Scanning Spring Beans", true) {
-            private List<BeanInfo> beans;
+            private List<BeanInfo> newBeans;
+            private boolean hasChanges = false;
             
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 indicator.setIndeterminate(true);
-                beans = SpringBeanScanner.scanAllBeans(project);
+                
+                // 扫描所有 Bean
+                newBeans = SpringBeanScanner.scanAllBeans(project);
+                
+                // 检查是否有变化
+                hasChanges = checkForChanges(newBeans);
+                
+                // 如果有变化，更新缓存
+                if (hasChanges) {
+                    cachedData.setBeans(newBeans);
+                    cacheDirty = false;
+                }
             }
             
             @Override
             public void onSuccess() {
                 ApplicationManager.getApplication().invokeLater(() -> {
-                    if (beans != null && !beans.isEmpty()) {
-                        allBeans = beans;
+                    if (newBeans != null) {
+                        // 检查是否有变化
+                        boolean hasChanges = checkForChanges(newBeans);
+                        
+                        // 更新缓存
+                        cachedData.setBeans(newBeans);
+                        cacheDirty = false;
+                        
+                        // 更新当前显示的列表
+                        allBeans = newBeans;
                         dataLoaded = true;
                         
-                        listModel.clear();
-                        for (BeanInfo bean : allBeans) {
-                            listModel.addElement(bean);
+                        // 根据是否有变化决定如何更新 UI
+                        if (hasChanges) {
+                            // 有变化，重新应用搜索过滤
+                            updateAndFilterBeanList(allBeans);
+                            String message = "Updated: " + allBeans.size() + " beans";
+                            updateStatus(message);
+                        } else {
+                            // 无变化，只更新状态文本，保持当前显示
+                            updateStatus("Up to date (" + allBeans.size() + " beans)");
                         }
-                        
-                        updateStatus(allBeans.size() + " beans found");
                         
                         if (listModel.getSize() > 0) {
                             beanList.setSelectedIndex(0);
@@ -128,6 +234,143 @@ public class BeanSelectionDialog extends DialogWrapper {
                 });
             }
         }.queue();
+    }
+    
+    /**
+     * 检查新旧 Bean 列表是否有变化
+     * @param newBeans 新扫描的 Bean 列表
+     * @return 如果有变化返回 true
+     */
+    private boolean checkForChanges(List<BeanInfo> newBeans) {
+        List<BeanInfo> oldBeans = cachedData.getBeans();
+        
+        // 如果之前没有缓存，肯定有变化
+        if (oldBeans == null || oldBeans.isEmpty()) {
+            return true;
+        }
+        
+        // 如果数量不同，肯定有变化
+        if (newBeans.size() != oldBeans.size()) {
+            return true;
+        }
+        
+        // 检查每个 Bean 的签名是否相同
+        for (int i = 0; i < newBeans.size(); i++) {
+            BeanInfo newBean = newBeans.get(i);
+            BeanInfo oldBean = oldBeans.get(i);
+            
+            // 比较全限定名（最可靠的方式）
+            if (!newBean.getQualifiedName().equals(oldBean.getQualifiedName())) {
+                return true;
+            }
+        }
+        
+        // 没有变化
+        return false;
+    }
+    
+    /**
+     * 更新 Bean 列表显示（直接显示，不进行过滤）
+     * @param beans 要显示的 Bean 列表
+     */
+    private void displayBeanList(List<BeanInfo> beans) {
+        listModel.clear();
+        for (BeanInfo bean : beans) {
+            listModel.addElement(bean);
+        }
+        
+        // 选中第一个
+        if (listModel.getSize() > 0) {
+            beanList.setSelectedIndex(0);
+        }
+    }
+    
+    /**
+     * 更新 Bean 列表显示并应用当前搜索过滤
+     * @param beans 要显示的 Bean 列表
+     */
+    private void updateAndFilterBeanList(List<BeanInfo> beans) {
+        String searchText = searchField.getText().toLowerCase().trim();
+        
+        listModel.clear();
+        
+        if (searchText.isEmpty()) {
+            // 显示所有 beans
+            for (BeanInfo bean : beans) {
+                listModel.addElement(bean);
+            }
+        } else {
+            // 过滤 beans
+            List<BeanInfo> filtered = beans.stream()
+                .filter(b -> b.getSimpleName().toLowerCase().contains(searchText) ||
+                       b.getQualifiedName().toLowerCase().contains(searchText) ||
+                       b.getBeanType().toLowerCase().contains(searchText))
+                .collect(Collectors.toList());
+            
+            for (BeanInfo bean : filtered) {
+                listModel.addElement(bean);
+            }
+        }
+        
+        // 设置选中第一个
+        if (listModel.getSize() > 0) {
+            beanList.setSelectedIndex(0);
+        }
+    }
+    
+    /**
+     * 注册文件变化监听器（使用 IntelliJ 消息总线）
+     * 监听 Java 文件的变化来检测 Bean 的增删改
+     */
+    private void registerFileChangeListener() {
+        if (!listenerRegistered.compareAndSet(false, true)) {
+            return; // 已经注册过了
+        }
+        
+        // 连接到项目消息总线并订阅文件变化事件
+        project.getMessageBus().connect(getDisposable()).subscribe(
+            VirtualFileManager.VFS_CHANGES,
+            new BulkFileListener() {
+                @Override
+                public void after(@NotNull List<? extends VFileEvent> events) {
+                    handleFileChanges(events);
+                }
+            }
+        );
+    }
+    
+    /**
+     * 处理文件变化事件
+     * @param events 文件变化事件列表
+     */
+    private void handleFileChanges(@NotNull List<? extends VFileEvent> events) {
+        // 检查是否有相关的 Java 文件发生变化
+        boolean hasRelevantChanges = false;
+        
+        for (VFileEvent event : events) {
+            String path = event.getPath();
+            
+            // 只关心 Java 文件的变化
+            if (path.endsWith(".java")) {
+                // 跳过临时文件和编译输出目录
+                if (!path.contains("/build/") && 
+                    !path.contains("/target/") && 
+                    !path.contains(".class")) {
+                    hasRelevantChanges = true;
+                    break;
+                }
+            }
+        }
+        
+        // 如果有相关变化，标记缓存为 dirty，下次打开对话框时会刷新
+        if (hasRelevantChanges) {
+            cacheDirty = true;
+            
+            // 如果对话框正在显示且数据已加载，立即刷新
+            if (isVisible() && dataLoaded) {
+                refreshBeansInBackground();
+            }
+        }
     }
 
     /**
@@ -192,7 +435,7 @@ public class BeanSelectionDialog extends DialogWrapper {
     }
     
     private void filterBeans() {
-        // 数据还没加载时，不处理过滤
+        // 数据还没加载或 allBeans 为空时，不处理过滤
         if (!dataLoaded || allBeans == null) {
             return;
         }
@@ -224,6 +467,12 @@ public class BeanSelectionDialog extends DialogWrapper {
         if (listModel.getSize() > 0) {
             beanList.setSelectedIndex(0);
         }
+    }
+    
+    @Override
+    protected void dispose() {
+        // 对话框关闭时清理资源
+        super.dispose();
     }
     
     public BeanInfo getSelectedBean() {
