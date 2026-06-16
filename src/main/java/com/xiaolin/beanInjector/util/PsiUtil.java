@@ -2,7 +2,12 @@ package com.xiaolin.beanInjector.util;
 
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;
-import com.intellij.psi.*;
+import com.intellij.psi.JavaPsiFacade;
+import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiElementFactory;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiImportList;
+import com.intellij.psi.PsiJavaFile;
 
 /**
  * PSI 工具类
@@ -77,7 +82,7 @@ public class PsiUtil {
     
     /**
      * 检查字段是否存在
-     * 
+     *
      * @param psiClass 目标类
      * @param fieldName 字段名
      * @return 字段是否存在
@@ -85,24 +90,63 @@ public class PsiUtil {
     public static boolean fieldExists(PsiClass psiClass, String fieldName) {
         return psiClass.findFieldByName(fieldName, false) != null;
     }
-    
+
     /**
-     * 从 PsiType 中解析 PsiClass
-     * 
-     * @param type PSI 类型
-     * @return 解析出的 PsiClass，如果无法解析则返回 null
+     * 生成一个不和现有字段冲突的字段名
+     * 例如 com.a.UserService 和 com.b.UserService 会分别生成 userService 和 bUserService
+     *
+     * @param psiClass 目标类
+     * @param baseName 基础字段名（由 BeanInfo.getFieldName() 生成）
+     * @param qualifiedName Bean 的全限定名
+     * @return 保证不重名的字段名
      */
-    public static PsiClass resolveClassInType(PsiType type) {
-        if (type == null) {
-            return null;
+    public static String resolveUniqueFieldName(PsiClass psiClass, String baseName, String qualifiedName) {
+        if (!fieldExists(psiClass, baseName)) {
+            return baseName;
         }
-        
-        // 如果是 PsiClassType，直接解析
-        if (type instanceof PsiClassType) {
-            PsiClassType classType = (PsiClassType) type;
-            return classType.resolve();
+        // 从包名中提取不重复的前缀
+        int lastDot = qualifiedName.lastIndexOf('.');
+        if (lastDot < 0) {
+            return baseName + "2";
         }
-        
-        return null;
+        String packageName = qualifiedName.substring(0, lastDot);
+        String[] parts = packageName.split("\\.");
+        // 从包名的最后一段开始往前尝试，生成有意义的前缀
+        for (int i = parts.length - 1; i >= 0; i--) {
+            String candidate = parts[i] + Character.toUpperCase(baseName.charAt(0)) + baseName.substring(1);
+            if (!fieldExists(psiClass, candidate)) {
+                return candidate;
+            }
+        }
+        // 兜底：加数字后缀
+        for (int suffix = 2; ; suffix++) {
+            String candidate = baseName + suffix;
+            if (!fieldExists(psiClass, candidate)) {
+                return candidate;
+            }
+        }
+    }
+
+    /**
+     * 根据光标行计算在类中的插入偏移量
+     *
+     * @param document 文档对象
+     * @param caretLine 光标所在行
+     * @param classStartOffset 类起始偏移
+     * @param classEndOffset 类结束偏移
+     * @return 插入文本的偏移量
+     */
+    public static int calculateInsertOffset(Document document, int caretLine,
+                                            int classStartOffset, int classEndOffset) {
+        if (caretLine >= document.getLineCount()) {
+            return classEndOffset;
+        }
+        int lineStartOffset = document.getLineStartOffset(caretLine);
+        if (lineStartOffset < classStartOffset) {
+            return classStartOffset;
+        } else if (lineStartOffset > classEndOffset) {
+            return classEndOffset;
+        }
+        return lineStartOffset;
     }
 }

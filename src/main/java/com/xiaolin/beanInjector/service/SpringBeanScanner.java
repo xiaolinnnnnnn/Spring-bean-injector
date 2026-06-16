@@ -1,5 +1,6 @@
 package com.xiaolin.beanInjector.service;
 
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.*;
 import com.intellij.psi.search.GlobalSearchScope;
@@ -16,6 +17,8 @@ import java.util.stream.Collectors;
  * 支持：@Component, @Service, @Controller, @RestController, @Repository, @Configuration, @Mapper
  */
 public class SpringBeanScanner {
+
+    private static final Logger LOG = Logger.getInstance(SpringBeanScanner.class);
     
     private static final List<String> SPRING_ANNOTATIONS = ContainerUtil.list(
         "org.springframework.stereotype.Component",
@@ -47,7 +50,7 @@ public class SpringBeanScanner {
                 
                 searchAnnotatedClasses(annotationClass, project, result);
             } catch (Exception e) {
-                // 忽略异常
+                LOG.warn("Failed to search annotated classes for: " + annotation, e);
             }
         }
         
@@ -60,12 +63,14 @@ public class SpringBeanScanner {
                 scanMapperClasses(mapperAnnotationClass, project, result);
             }
         } catch (Exception e) {
-            // 忽略异常
+            LOG.warn("Failed to scan MyBatis @Mapper classes", e);
         }
-        
-        return result.stream()
-            .sorted((a, b) -> a.getSimpleName().compareTo(b.getSimpleName()))
-            .collect(Collectors.toList());
+
+        // 3. 按名称排序并检测同名冲突，设置 @Qualifier
+        result.sort((a, b) -> a.getSimpleName().compareTo(b.getSimpleName()));
+        detectAndMarkQualifierConflicts(result);
+
+        return result;
     }
     
     /**
@@ -83,7 +88,7 @@ public class SpringBeanScanner {
                     addBeanIfNotExists(clazz, result);
                 }
             } catch (Exception e) {
-                // 忽略异常
+                LOG.warn("Error processing PSI reference in bean scan", e);
             }
         });
     }
@@ -209,8 +214,30 @@ public class SpringBeanScanner {
                     }
                 }
             } catch (Exception e) {
-                // 忽略异常
+                LOG.warn("Error processing PSI reference in bean scan", e);
             }
         });
+    }
+
+    /**
+     * 检测同简单名冲突的 Bean，并为其设置 @Qualifier 值
+     */
+    private static void detectAndMarkQualifierConflicts(List<BeanInfo> beans) {
+        // 统计每个简单名称出现的次数
+        java.util.Map<String, java.util.List<BeanInfo>> nameGroups = new java.util.HashMap<>();
+        for (BeanInfo bean : beans) {
+            nameGroups.computeIfAbsent(bean.getSimpleName(), k -> new ArrayList<>()).add(bean);
+        }
+
+        // 对出现多次的名称，为每个 Bean 生成唯一 qualifier
+        for (java.util.List<BeanInfo> group : nameGroups.values()) {
+            if (group.size() <= 1) {
+                continue;
+            }
+            for (BeanInfo bean : group) {
+                bean.setRequiresQualifier(true);
+                bean.setQualifierValue(bean.getQualifiedName());
+            }
+        }
     }
 }

@@ -16,6 +16,7 @@ import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.xiaolin.beanInjector.injector.ConstructorInjector;
 import com.xiaolin.beanInjector.injector.FieldInjector;
+import com.xiaolin.beanInjector.injector.SetterInjector;
 import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.ui.BeanSelectionDialog;
 import org.jetbrains.annotations.NotNull;
@@ -75,7 +76,7 @@ public class SpringBeanInjectAction extends AnAction {
         }
         
         // 创建二级菜单选项
-        List<String> options = Arrays.asList("Field Injection", "Constructor Injection");
+        List<String> options = Arrays.asList("Field Injection", "Constructor Injection", "Setter Injection");
         
         // 显示弹出菜单
         JBPopupFactory.getInstance()
@@ -86,6 +87,8 @@ public class SpringBeanInjectAction extends AnAction {
                         showBeanSelectionDialog(InjectionType.FIELD);
                     } else if ("Constructor Injection".equals(selectedValue)) {
                         showBeanSelectionDialog(InjectionType.CONSTRUCTOR);
+                    } else if ("Setter Injection".equals(selectedValue)) {
+                        showBeanSelectionDialog(InjectionType.SETTER);
                     }
                     return FINAL_CHOICE;
                 }
@@ -101,21 +104,32 @@ public class SpringBeanInjectAction extends AnAction {
      */
     @Override
     public void update(@NotNull AnActionEvent e) {
-        // 获取 PSI 文件
         PsiFile psiFile = e.getData(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE);
-        
-        // 默认可见且启用（简化逻辑，先显示出来）
-        e.getPresentation().setEnabled(true);
-        e.getPresentation().setVisible(true);
-        
-        if (psiFile != null) {
-            // 检查是否是 Java 文件
-            String fileTypeName = psiFile.getFileType().getName();
-            if (!"JAVA".equals(fileTypeName)) {
-                // 非 Java 文件则禁用
+        Editor editor = e.getData(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR);
+
+        if (psiFile == null) {
+            e.getPresentation().setEnabledAndVisible(false);
+            return;
+        }
+
+        if (!"JAVA".equals(psiFile.getFileType().getName())) {
+            e.getPresentation().setEnabled(false);
+            return;
+        }
+
+        // 检查光标是否在类内部
+        if (editor != null) {
+            int offset = editor.getCaretModel().getOffset();
+            PsiElement elementAtCaret = psiFile.findElementAt(offset);
+            PsiClass containingClass = PsiTreeUtil.getParentOfType(elementAtCaret, PsiClass.class);
+            if (containingClass == null) {
                 e.getPresentation().setEnabled(false);
+                return;
             }
         }
+
+        e.getPresentation().setEnabled(true);
+        e.getPresentation().setVisible(true);
     }
     
     /**
@@ -186,20 +200,22 @@ public class SpringBeanInjectAction extends AnAction {
         if (currentProject == null || currentClass == null) {
             return;
         }
-        
-        // 创建并显示对话框
+
         BeanSelectionDialog dialog = new BeanSelectionDialog(currentProject);
         dialog.show();
-        
+
         if (dialog.isOK()) {
-            BeanInfo selectedBean = dialog.getSelectedBean();
-            
-            if (selectedBean != null) {
-                // 根据注入类型执行不同的注入逻辑
-                if (injectionType == InjectionType.FIELD) {
-                    FieldInjector.injectField(currentProject, currentEditor, currentClass, selectedBean);
-                } else if (injectionType == InjectionType.CONSTRUCTOR) {
-                    ConstructorInjector.injectConstructor(currentProject, currentEditor, currentClass, selectedBean);
+            List<BeanInfo> selectedBeans = dialog.getSelectedBeans();
+
+            if (selectedBeans != null && !selectedBeans.isEmpty()) {
+                for (BeanInfo selectedBean : selectedBeans) {
+                    if (injectionType == InjectionType.FIELD) {
+                        FieldInjector.injectField(currentProject, currentEditor, currentClass, selectedBean);
+                    } else if (injectionType == InjectionType.CONSTRUCTOR) {
+                        ConstructorInjector.injectConstructor(currentProject, currentEditor, currentClass, selectedBean);
+                    } else if (injectionType == InjectionType.SETTER) {
+                        SetterInjector.injectSetter(currentProject, currentEditor, currentClass, selectedBean);
+                    }
                 }
             }
         }
@@ -209,7 +225,8 @@ public class SpringBeanInjectAction extends AnAction {
      * 注入类型枚举
      */
     private enum InjectionType {
-        FIELD,           // 字段注入
-        CONSTRUCTOR      // 构造器注入
+        FIELD,
+        CONSTRUCTOR,
+        SETTER
     }
 }

@@ -41,7 +41,7 @@ public class BeanSelectionDialog extends DialogWrapper {
     private JBList<BeanInfo> beanList;
     private JTextField searchField;
     private List<BeanInfo> allBeans;
-    private BeanInfo selectedBean;
+    private List<BeanInfo> selectedBeans;
     private final Project project;
     private volatile boolean dataLoaded = false;
     private JLabel statusLabel;
@@ -119,7 +119,15 @@ public class BeanSelectionDialog extends DialogWrapper {
         
         // 创建 Bean 列表（绑定到空模型）
         beanList = new JBList<>(listModel);
-        beanList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        beanList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        beanList.addKeyListener(new java.awt.event.KeyAdapter() {
+            @Override
+            public void keyPressed(java.awt.event.KeyEvent e) {
+                if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ENTER) {
+                    doOKAction();
+                }
+            }
+        });
         
         // 使用 FormBuilder 构建表单布局
         FormBuilder formBuilder = FormBuilder.createFormBuilder();
@@ -422,56 +430,11 @@ public class BeanSelectionDialog extends DialogWrapper {
         return textField;
     }
     
-    private JBList<BeanInfo> createBeanList() {
-        beanList = new JBList<>(listModel);
-        beanList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        
-        // 添加键盘事件支持（Enter 确认）
-        beanList.addKeyListener(new java.awt.event.KeyAdapter() {
-            @Override
-            public void keyPressed(java.awt.event.KeyEvent e) {
-                if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ENTER) {
-                    doOKAction();
-                }
-            }
-        });
-        
-        return beanList;
-    }
-    
     private void filterBeans() {
-        // 数据还没加载或 allBeans 为空时，不处理过滤
         if (!dataLoaded || allBeans == null) {
             return;
         }
-        
-        String searchText = searchField.getText().toLowerCase().trim();
-        
-        // 清空当前列表
-        listModel.clear();
-        
-        if (searchText.isEmpty()) {
-            // 显示所有 beans
-            for (BeanInfo bean : allBeans) {
-                listModel.addElement(bean);
-            }
-        } else {
-            // 过滤 beans
-            List<BeanInfo> filtered = allBeans.stream()
-                .filter(bean -> bean.getSimpleName().toLowerCase().contains(searchText) ||
-                       bean.getQualifiedName().toLowerCase().contains(searchText) ||
-                       bean.getBeanType().toLowerCase().contains(searchText))
-                .collect(Collectors.toList());
-            
-            for (BeanInfo bean : filtered) {
-                listModel.addElement(bean);
-            }
-        }
-        
-        // 设置选中第一个
-        if (listModel.getSize() > 0) {
-            beanList.setSelectedIndex(0);
-        }
+        updateAndFilterBeanList(allBeans);
     }
     
     @Override
@@ -480,13 +443,12 @@ public class BeanSelectionDialog extends DialogWrapper {
         super.dispose();
     }
     
-    public BeanInfo getSelectedBean() {
-        return selectedBean;
+    public List<BeanInfo> getSelectedBeans() {
+        return selectedBeans;
     }
-    
+
     @Override
     protected void doOKAction() {
-        // 数据还没加载完成时，不允许确认
         if (!dataLoaded && allBeans == null) {
             JOptionPane.showMessageDialog(
                 this.getContentPane(),
@@ -496,15 +458,15 @@ public class BeanSelectionDialog extends DialogWrapper {
             );
             return;
         }
-        
-        BeanInfo selected = beanList.getSelectedValue();
-        if (selected != null) {
-            this.selectedBean = selected;
+
+        List<BeanInfo> selected = beanList.getSelectedValuesList();
+        if (selected != null && !selected.isEmpty()) {
+            this.selectedBeans = selected;
             super.doOKAction();
         } else {
             JOptionPane.showMessageDialog(
                 this.getContentPane(),
-                "Please select a bean from the list",
+                "Please select at least one bean from the list",
                 "No Selection",
                 JOptionPane.WARNING_MESSAGE
             );

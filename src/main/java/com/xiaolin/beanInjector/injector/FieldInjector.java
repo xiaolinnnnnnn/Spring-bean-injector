@@ -15,67 +15,54 @@ import com.xiaolin.beanInjector.util.PsiUtil;
 public class FieldInjector {
     
     private static final String AUTOWIRED_ANNOTATION = "org.springframework.beans.factory.annotation.Autowired";
+    private static final String QUALIFIER_ANNOTATION = "org.springframework.beans.factory.annotation.Qualifier";
     
     public static void injectField(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
         WriteCommandAction.runWriteCommandAction(project, () -> {
-            if (PsiUtil.fieldExists(psiClass, beanInfo.getFieldName())) {
+            String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getQualifiedName());
+            if (!fieldName.equals(beanInfo.getFieldName()) && PsiUtil.fieldExists(psiClass, beanInfo.getFieldName())) {
+                // 同名字段已存在但类型不同（不同包的 Bean），使用解析后的唯一名称
+            }
+            if (PsiUtil.fieldExists(psiClass, fieldName)) {
                 return;
             }
-            
+
             // 1. 在光标位置插入字段
-            insertFieldAtCaretPosition(editor, psiClass, beanInfo);
-            
+            insertFieldAtCaretPosition(editor, psiClass, beanInfo, fieldName);
+
             // 2. 格式化代码
             CodeStyleManager.getInstance(project).reformat(psiClass);
-            
+
             // 3. 添加导入
             PsiUtil.addImportIfNecessary(psiClass, beanInfo.getQualifiedName(), project);
             PsiUtil.addImportIfNecessary(psiClass, AUTOWIRED_ANNOTATION, project);
+            if (beanInfo.requiresQualifier()) {
+                PsiUtil.addImportIfNecessary(psiClass, QUALIFIER_ANNOTATION, project);
+            }
         });
     }
     
     /**
      * 在光标位置插入字段
      */
-    private static void insertFieldAtCaretPosition(Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
+    private static void insertFieldAtCaretPosition(Editor editor, PsiClass psiClass, BeanInfo beanInfo, String fieldName) {
         Document document = editor.getDocument();
         int caretLine = editor.getCaretModel().getLogicalPosition().line;
-        
+
         int classStartOffset = psiClass.getTextRange().getStartOffset();
         int classEndOffset = psiClass.getTextRange().getEndOffset();
-        
-        // 计算插入位置
-        int insertOffset = calculateInsertOffset(document, caretLine, classStartOffset, classEndOffset);
-        
-        // 获取缩进
+
+        int insertOffset = PsiUtil.calculateInsertOffset(document, caretLine, classStartOffset, classEndOffset);
         String indent = PsiUtil.getLineIndent(document, insertOffset);
-        
-        // 构建字段文本
+
         StringBuilder fieldText = new StringBuilder();
         fieldText.append(indent).append("@Autowired\n");
+        if (beanInfo.requiresQualifier()) {
+            fieldText.append(indent).append("@Qualifier(\"").append(beanInfo.getQualifierValue()).append("\")\n");
+        }
         fieldText.append(indent).append("private ").append(beanInfo.getSimpleName())
-                 .append(" ").append(beanInfo.getFieldName()).append(";\n");
-        
+                 .append(" ").append(fieldName).append(";\n");
+
         document.insertString(insertOffset, fieldText.toString());
-    }
-    
-    /**
-     * 计算插入位置
-     */
-    private static int calculateInsertOffset(Document document, int caretLine, 
-                                              int classStartOffset, int classEndOffset) {
-        if (caretLine >= document.getLineCount()) {
-            return classEndOffset;
-        }
-        
-        int lineStartOffset = document.getLineStartOffset(caretLine);
-        
-        if (lineStartOffset < classStartOffset) {
-            return classStartOffset;
-        } else if (lineStartOffset > classEndOffset) {
-            return classEndOffset;
-        }
-        
-        return lineStartOffset;
     }
 }
