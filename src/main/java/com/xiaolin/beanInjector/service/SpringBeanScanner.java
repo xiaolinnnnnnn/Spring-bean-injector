@@ -137,24 +137,92 @@ public class SpringBeanScanner {
     }
     
     /**
-     * 添加 Bean（如果不存在）
+     * 添加 Bean（如果不存在），同时检测该 Bean 实现的接口以确定注入类型
      */
     private static void addBeanIfNotExists(PsiClass clazz, List<BeanInfo> result) {
         String qualifiedName = clazz.getQualifiedName();
-        
-        // 检查是否已存在
+
         for (BeanInfo beanInfo : result) {
             if (beanInfo.getQualifiedName().equals(qualifiedName)) {
                 return;
             }
         }
-        
-        result.add(new BeanInfo(
+
+        BeanInfo beanInfo = new BeanInfo(
             clazz.getName(),
             qualifiedName,
             clazz,
             determineBeanType(clazz)
-        ));
+        );
+
+        // 检测最佳注入接口：如果实现类有单一非 JDK 接口，注入时使用接口类型
+        resolveInjectionInterface(clazz, beanInfo);
+
+        result.add(beanInfo);
+    }
+
+    /**
+     * 解析 Bean 实现类的最佳注入接口
+     * 规则：过滤掉 java/javax 包下的 JDK 接口 →
+     *       如果只剩一个接口 → 使用该接口作为注入类型
+     *       如果多个接口 → 找名称匹配的（XxxImpl → Xxx），否则保持使用类名
+     */
+    private static void resolveInjectionInterface(PsiClass clazz, BeanInfo beanInfo) {
+        PsiClass[] interfaces = clazz.getInterfaces();
+        if (interfaces.length == 0) {
+            return;
+        }
+
+        // 过滤掉 JDK 接口（Serializable, Comparable, Closeable 等）
+        java.util.List<PsiClass> businessInterfaces = new java.util.ArrayList<>();
+        for (PsiClass iface : interfaces) {
+            String name = iface.getQualifiedName();
+            if (name != null && !name.startsWith("java.") && !name.startsWith("javax.")) {
+                businessInterfaces.add(iface);
+            }
+        }
+
+        if (businessInterfaces.isEmpty()) {
+            return;
+        }
+
+        // 只有一个业务接口，直接使用
+        if (businessInterfaces.size() == 1) {
+            PsiClass iface = businessInterfaces.get(0);
+            beanInfo.setInjectionType(iface.getName(), iface.getQualifiedName());
+            return;
+        }
+
+        // 多个接口：按命名约定匹配（XxxImpl → Xxx）
+        String className = clazz.getName();
+        if (className == null) return;
+
+        for (PsiClass iface : businessInterfaces) {
+            String ifaceName = iface.getName();
+            if (ifaceName == null) continue;
+
+            // 类名去掉 Impl 后缀后匹配接口名
+            if (className.endsWith("Impl")) {
+                String base = className.substring(0, className.length() - 4);
+                if (base.equals(ifaceName)) {
+                    beanInfo.setInjectionType(ifaceName, iface.getQualifiedName());
+                    return;
+                }
+            }
+            // 接口名 = I + 类名（如 IUserService → UserService）
+            if (ifaceName.startsWith("I") && ifaceName.length() > 1) {
+                String base = ifaceName.substring(1);
+                if (base.equals(className)) {
+                    beanInfo.setInjectionType(ifaceName, iface.getQualifiedName());
+                    return;
+                }
+            }
+            // 类名以接口名开头（如 UserServiceImpl → UserService）
+            if (className.startsWith(ifaceName)) {
+                beanInfo.setInjectionType(ifaceName, iface.getQualifiedName());
+                return;
+            }
+        }
     }
     
     /**

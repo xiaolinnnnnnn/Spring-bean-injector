@@ -20,24 +20,19 @@ public class FieldInjector {
     
     public static void injectField(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
         WriteCommandAction.runWriteCommandAction(project, () -> {
-            String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getQualifiedName());
-            if (!fieldName.equals(beanInfo.getFieldName()) && PsiUtil.fieldExists(psiClass, beanInfo.getFieldName())) {
-                // 同名字段已存在但类型不同（不同包的 Bean），使用解析后的唯一名称
-            }
-            if (PsiUtil.fieldExists(psiClass, fieldName)) {
+            // null 表示同名字段且同类型 → 重复注入，跳过
+            String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getInjectionTypeQualifiedName());
+            if (fieldName == null) {
                 return;
             }
 
-            // 1. 在光标位置插入字段
             Document document = editor.getDocument();
             insertFieldAtCaretPosition(editor, psiClass, beanInfo, fieldName);
             PsiDocumentManager.getInstance(project).commitDocument(document);
 
-            // 2. 格式化代码
             CodeStyleManager.getInstance(project).reformat(psiClass);
 
-            // 3. 添加导入
-            PsiUtil.addImportIfNecessary(psiClass, beanInfo.getQualifiedName(), project);
+            PsiUtil.addImportIfNecessary(psiClass, beanInfo.getInjectionTypeQualifiedName(), project);
             PsiUtil.addImportIfNecessary(psiClass, AUTOWIRED_ANNOTATION, project);
             if (beanInfo.requiresQualifier()) {
                 PsiUtil.addImportIfNecessary(psiClass, QUALIFIER_ANNOTATION, project);
@@ -63,7 +58,7 @@ public class FieldInjector {
         if (beanInfo.requiresQualifier()) {
             fieldText.append(indent).append("@Qualifier(\"").append(beanInfo.getQualifierValue()).append("\")\n");
         }
-        fieldText.append(indent).append("private ").append(beanInfo.getSimpleName())
+        fieldText.append(indent).append("private ").append(beanInfo.getInjectionTypeSimpleName())
                  .append(" ").append(fieldName).append(";\n");
 
         document.insertString(insertOffset, fieldText.toString());

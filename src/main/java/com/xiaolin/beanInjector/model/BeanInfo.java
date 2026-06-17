@@ -1,83 +1,84 @@
 package com.xiaolin.beanInjector.model;
 
 import com.intellij.psi.PsiClass;
-
-import java.beans.Introspector;
+import com.xiaolin.beanInjector.util.BeanNameGenerator;
 
 /**
  * Bean 信息模型类
  * 用于存储 Spring Bean 的相关信息，包括类名、全限定名、类型等
+ *
+ * 设计说明：
+ * - simpleName/qualifiedName 始终指向 Bean 实现类本身（用于搜索、去重、显示）
+ * - injectionTypeSimpleName/injectionTypeQualifiedName 指向注入时使用的类型
+ *   如果 Bean 实现了唯一非 JDK 接口，则注入类型为该接口；否则为 Bean 实现类自身
  */
 public class BeanInfo {
-    
-    /**
-     * Bean 的简单名称（不带包名）
-     */
-    private final String simpleName;
-    
-    /**
-     * Bean 的全限定名（带包名）
-     */
-    private final String qualifiedName;
-    
-    /**
-     * Bean 所在的 PsiClass 对象
-     */
-    private final PsiClass psiClass;
-    
-    /**
-     * Bean 的类型（如 Component、Service、Controller 等）
-     */
-    private final String beanType;
 
-    /**
-     * 是否需要添加 @Qualifier 注解（当存在同简单名的多个 Bean 时为 true）
-     */
+    /** Bean 实现类的简单名称 */
+    private final String simpleName;
+    /** Bean 实现类的全限定名 */
+    private final String qualifiedName;
+    /** Bean 所在的 PsiClass 对象 */
+    private final PsiClass psiClass;
+    /** Bean 的类型（Service/Controller/Repository/Component/Mapper） */
+    private final String beanType;
+    /** 注入时使用的简单名称（接口名或类名） */
+    private String injectionTypeSimpleName;
+    /** 注入时使用的全限定名（接口名或类名） */
+    private String injectionTypeQualifiedName;
+
     private boolean requiresQualifier;
     private String qualifierValue;
 
-    /**
-     * 构造函数
-     * @param simpleName Bean 的简单名称
-     * @param qualifiedName Bean 的全限定名
-     * @param psiClass Bean 所在的 PsiClass
-     * @param beanType Bean 的类型
-     */
     public BeanInfo(String simpleName, String qualifiedName, PsiClass psiClass, String beanType) {
         this.simpleName = simpleName;
         this.qualifiedName = qualifiedName;
         this.psiClass = psiClass;
         this.beanType = beanType;
+        // 默认注入类型就是 Bean 类自身
+        this.injectionTypeSimpleName = simpleName;
+        this.injectionTypeQualifiedName = qualifiedName;
     }
-    
+
     /**
-     * 获取 Bean 的简单名称（首字母小写）
-     * 用于字段注入时的变量名
-     * @return 首字母小写的简单名称
+     * 设置注入时使用的类型（当 Bean 实现了接口时由 Scanner 调用）
+     */
+    public void setInjectionType(String interfaceSimpleName, String interfaceQualifiedName) {
+        this.injectionTypeSimpleName = interfaceSimpleName;
+        this.injectionTypeQualifiedName = interfaceQualifiedName;
+    }
+
+    /**
+     * 获取字段名（基于注入类型的简单名称 decapitalize）
      */
     public String getFieldName() {
-        if (simpleName == null || simpleName.isEmpty()) {
-            return "";
-        }
-        return Introspector.decapitalize(simpleName);
+        return BeanNameGenerator.generateFieldName(injectionTypeSimpleName);
     }
-    
+
     // Getters
-    
+
     public String getSimpleName() {
         return simpleName;
     }
-    
+
     public String getQualifiedName() {
         return qualifiedName;
     }
-    
+
     public PsiClass getPsiClass() {
         return psiClass;
     }
-    
+
     public String getBeanType() {
         return beanType;
+    }
+
+    public String getInjectionTypeSimpleName() {
+        return injectionTypeSimpleName;
+    }
+
+    public String getInjectionTypeQualifiedName() {
+        return injectionTypeQualifiedName;
     }
 
     public boolean requiresQualifier() {
@@ -95,16 +96,16 @@ public class BeanInfo {
     public void setQualifierValue(String qualifierValue) {
         this.qualifierValue = qualifierValue;
     }
-    
-    /**
-     * 重写 toString 方法，用于在搜索框中显示
-     * @return Bean 的显示文本
-     */
+
     @Override
     public String toString() {
-        if (requiresQualifier) {
-            return String.format("%s (%s) - %s [@Qualifier(\"%s\")]", simpleName, beanType, qualifiedName, qualifierValue);
+        String base = simpleName;
+        if (!simpleName.equals(injectionTypeSimpleName)) {
+            base += " → " + injectionTypeSimpleName;
         }
-        return String.format("%s (%s) - %s", simpleName, beanType, qualifiedName);
+        if (requiresQualifier) {
+            return String.format("%s (%s) - %s [@Qualifier(\"%s\")]", base, beanType, qualifiedName, qualifierValue);
+        }
+        return String.format("%s (%s) - %s", base, beanType, qualifiedName);
     }
 }

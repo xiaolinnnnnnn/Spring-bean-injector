@@ -5,6 +5,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElementFactory;
+import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiImportList;
 import com.intellij.psi.PsiJavaFile;
@@ -92,36 +93,33 @@ public class PsiUtil {
     }
 
     /**
-     * 生成一个不和现有字段冲突的字段名
-     * 例如 com.a.UserService 和 com.b.UserService 会分别生成 userService 和 bUserService
+     * 生成一个不和现有字段冲突的字段名。
+     * 如果同名字段已存在且类型也相同 → 视为重复注入，返回 null 让调用方跳过。
+     * 如果同名字段已存在但类型不同 → 加数字后缀区分（如 userService2, userService3）。
      *
-     * @param psiClass 目标类
-     * @param baseName 基础字段名（由 BeanInfo.getFieldName() 生成）
-     * @param qualifiedName Bean 的全限定名
-     * @return 保证不重名的字段名
+     * @param psiClass      目标类
+     * @param baseName      基础字段名（由 BeanInfo.getFieldName() 生成）
+     * @param qualifiedName 注入类型的全限定名（用于类型比对）
+     * @return 不冲突的字段名；如果同名同类型字段已存在则返回 null（重复注入）
      */
     public static String resolveUniqueFieldName(PsiClass psiClass, String baseName, String qualifiedName) {
-        if (!fieldExists(psiClass, baseName)) {
+        PsiField existing = psiClass.findFieldByName(baseName, false);
+        if (existing == null) {
             return baseName;
         }
-        // 从包名中提取不重复的前缀
-        int lastDot = qualifiedName.lastIndexOf('.');
-        if (lastDot < 0) {
-            return baseName + "2";
+
+        // 同名字段已存在，检查类型是否一致
+        String existingType = existing.getType().getCanonicalText();
+        // 对比注入类型的简短名称（能覆盖大部分场景）
+        String injectionSimpleName = qualifiedName.substring(qualifiedName.lastIndexOf('.') + 1);
+        if (existingType.equals(injectionSimpleName) || existingType.equals(qualifiedName)) {
+            return null; // 同名字段且同类型 → 重复注入
         }
-        String packageName = qualifiedName.substring(0, lastDot);
-        String[] parts = packageName.split("\\.");
-        // 从包名的最后一段开始往前尝试，生成有意义的前缀
-        for (int i = parts.length - 1; i >= 0; i--) {
-            String candidate = parts[i] + Character.toUpperCase(baseName.charAt(0)) + baseName.substring(1);
-            if (!fieldExists(psiClass, candidate)) {
-                return candidate;
-            }
-        }
-        // 兜底：加数字后缀
+
+        // 同名字段但不同类型 → 数字后缀区分
         for (int suffix = 2; ; suffix++) {
             String candidate = baseName + suffix;
-            if (!fieldExists(psiClass, candidate)) {
+            if (psiClass.findFieldByName(candidate, false) == null) {
                 return candidate;
             }
         }

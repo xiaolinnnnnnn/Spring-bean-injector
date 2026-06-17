@@ -35,6 +35,9 @@ dependencies {
         // 添加 Java 插件支持，提供 PSI API
         bundledPlugin("com.intellij.java")
     }
+
+    // JUnit 5 单元测试
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
 }
 
 tasks {
@@ -43,6 +46,10 @@ tasks {
         sourceCompatibility = "17"
         targetCompatibility = "17"
         options.encoding = "UTF-8"
+    }
+
+    withType<Test> {
+        useJUnitPlatform()
     }
 
     // ==== 破解测试用配置（正式发布时请删除或注释掉下面整块）====

@@ -25,29 +25,25 @@ public class ConstructorInjector {
     
     public static void injectConstructor(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
         WriteCommandAction.runWriteCommandAction(project, () -> {
-            String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getQualifiedName());
-            if (PsiUtil.fieldExists(psiClass, fieldName)) {
+            // null 表示同名字段且同类型 → 重复注入，跳过
+            String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getInjectionTypeQualifiedName());
+            if (fieldName == null) {
                 return;
             }
 
-            // 1. 先在光标位置插入字段
             Document document = editor.getDocument();
             insertFieldAtCaretPosition(editor, psiClass, beanInfo, fieldName);
 
-            // 2. 然后添加 @RequiredArgsConstructor 注解
             addRequiredArgsConstructorAnnotation(psiClass, project, document);
 
-            // 提交文档，确保后续 PSI 操作（addImport, reformat）能正常执行
             PsiDocumentManager.getInstance(project).commitDocument(document);
 
-            // 3. 添加必要的导入
-            PsiUtil.addImportIfNecessary(psiClass, beanInfo.getQualifiedName(), project);
+            PsiUtil.addImportIfNecessary(psiClass, beanInfo.getInjectionTypeQualifiedName(), project);
             PsiUtil.addImportIfNecessary(psiClass, REQUIRED_ARGS_CONSTRUCTOR, project);
             if (beanInfo.requiresQualifier()) {
                 PsiUtil.addImportIfNecessary(psiClass, QUALIFIER_ANNOTATION, project);
             }
 
-            // 4. 最后统一格式化
             CodeStyleManager.getInstance(project).reformat(psiClass);
         });
     }
@@ -69,7 +65,7 @@ public class ConstructorInjector {
         if (beanInfo.requiresQualifier()) {
             fieldText.append(indent).append("@Qualifier(\"").append(beanInfo.getQualifierValue()).append("\")\n");
         }
-        fieldText.append(indent).append("private final ").append(beanInfo.getSimpleName())
+        fieldText.append(indent).append("private final ").append(beanInfo.getInjectionTypeSimpleName())
                  .append(" ").append(fieldName).append(";\n");
 
         document.insertString(insertOffset, fieldText.toString());
