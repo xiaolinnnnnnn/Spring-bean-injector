@@ -16,26 +16,25 @@ import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.util.PsiUtil;
 
 /**
- * 构造器注入器 - 使用 Lombok @RequiredArgsConstructor 注解进行构造器注入
+ * 构造器注入器 - 支持 Lombok @RequiredArgsConstructor 和显式构造函数两种方式
+ *
+ * <p>Lombok 方式：生成 private final 字段 + 类级 @RequiredArgsConstructor</p>
+ * <p>显式方式：生成 private final 字段 + 显式 public 构造函数，Spring 4.3+ 单构造函数自动识别无需 @Autowired</p>
  */
 public class ConstructorInjector {
-    
+
     private static final String REQUIRED_ARGS_CONSTRUCTOR = "lombok.RequiredArgsConstructor";
     private static final String QUALIFIER_ANNOTATION = "org.springframework.beans.factory.annotation.Qualifier";
-    
-    public static void injectConstructor(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
+
+    /** Lombok @RequiredArgsConstructor 方式 */
+    public static void injectLombok(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
         WriteCommandAction.runWriteCommandAction(project, () -> {
-            // null 表示同名字段且同类型 → 重复注入，跳过
             String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getInjectionTypeQualifiedName());
-            if (fieldName == null) {
-                return;
-            }
+            if (fieldName == null) return;
 
             Document document = editor.getDocument();
-            insertFieldAtCaretPosition(editor, psiClass, beanInfo, fieldName);
-
-            addRequiredArgsConstructorAnnotation(psiClass, project, document);
-
+            insertFinalField(editor, psiClass, beanInfo, fieldName);
+            addRequiredArgsConstructorAnnotation(psiClass, document);
             PsiDocumentManager.getInstance(project).commitDocument(document);
 
             PsiUtil.addImportIfNecessary(psiClass, beanInfo.getInjectionTypeQualifiedName(), project);
@@ -43,21 +42,31 @@ public class ConstructorInjector {
             if (beanInfo.requiresQualifier()) {
                 PsiUtil.addImportIfNecessary(psiClass, QUALIFIER_ANNOTATION, project);
             }
-
             CodeStyleManager.getInstance(project).reformat(psiClass);
         });
     }
-    
-    /**
-     * 在光标位置插入字段
-     */
-    private static void insertFieldAtCaretPosition(Editor editor, PsiClass psiClass, BeanInfo beanInfo, String fieldName) {
+
+    /** 显式构造函数注入（Spring 4.3+ 单构造函数无需 @Autowired） */
+    public static void injectExplicitConstructor(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
+        WriteCommandAction.runWriteCommandAction(project, () -> {
+            String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getInjectionTypeQualifiedName());
+            if (fieldName == null) return;
+
+            Document document = editor.getDocument();
+            insertFinalField(editor, psiClass, beanInfo, fieldName);
+            insertExplicitConstructor(psiClass, beanInfo, fieldName, document);
+            PsiDocumentManager.getInstance(project).commitDocument(document);
+
+            PsiUtil.addImportIfNecessary(psiClass, beanInfo.getInjectionTypeQualifiedName(), project);
+            CodeStyleManager.getInstance(project).reformat(psiClass);
+        });
+    }
+
+    private static void insertFinalField(Editor editor, PsiClass psiClass, BeanInfo beanInfo, String fieldName) {
         Document document = editor.getDocument();
         int caretLine = editor.getCaretModel().getLogicalPosition().line;
-
         int classStartOffset = psiClass.getTextRange().getStartOffset();
         int classEndOffset = psiClass.getTextRange().getEndOffset();
-
         int insertOffset = PsiUtil.calculateInsertOffset(document, caretLine, classStartOffset, classEndOffset);
         String indent = PsiUtil.getLineIndent(document, insertOffset);
 
@@ -67,34 +76,36 @@ public class ConstructorInjector {
         }
         fieldText.append(indent).append("private final ").append(beanInfo.getInjectionTypeSimpleName())
                  .append(" ").append(fieldName).append(";\n");
-
         document.insertString(insertOffset, fieldText.toString());
     }
-    
-    /**
-     * 添加 @RequiredArgsConstructor 注解
-     */
-    private static void addRequiredArgsConstructorAnnotation(PsiClass psiClass, Project project, Document document) {
+
+    private static void insertExplicitConstructor(PsiClass psiClass, BeanInfo beanInfo, String fieldName, Document document) {
+        int classEndOffset = psiClass.getTextRange().getEndOffset();
+        String indent = PsiUtil.getLineIndent(document, psiClass.getTextRange().getStartOffset());
+        String className = psiClass.getName();
+
+        StringBuilder ctorText = new StringBuilder();
+        ctorText.append("\n");
+        ctorText.append(indent).append("public ").append(className).append("(")
+                .append(beanInfo.getInjectionTypeSimpleName()).append(" ").append(fieldName).append(") {\n");
+        ctorText.append(indent).append("    this.").append(fieldName).append(" = ").append(fieldName).append(";\n");
+        ctorText.append(indent).append("}\n");
+
+        document.insertString(classEndOffset, ctorText.toString());
+    }
+
+    private static void addRequiredArgsConstructorAnnotation(PsiClass psiClass, Document document) {
         PsiModifierList modifierList = psiClass.getModifierList();
-        if (modifierList == null || modifierList.findAnnotation(REQUIRED_ARGS_CONSTRUCTOR) != null) {
-            return;
-        }
+        if (modifierList == null || modifierList.findAnnotation(REQUIRED_ARGS_CONSTRUCTOR) != null) return;
 
         PsiElement publicKeyword = findPublicKeyword(modifierList);
-        int insertOffset = (publicKeyword != null) ? publicKeyword.getTextOffset()
-                                                    : psiClass.getTextRange().getStartOffset();
-
+        int insertOffset = (publicKeyword != null) ? publicKeyword.getTextOffset() : psiClass.getTextRange().getStartOffset();
         document.insertString(insertOffset, "@RequiredArgsConstructor\n");
     }
-    
-    /**
-     * 查找修饰符列表中的 public 关键字
-     */
+
     private static PsiElement findPublicKeyword(PsiModifierList modifierList) {
         for (PsiElement child : modifierList.getChildren()) {
-            if (child.getNode().getElementType() == JavaTokenType.PUBLIC_KEYWORD) {
-                return child;
-            }
+            if (child.getNode().getElementType() == JavaTokenType.PUBLIC_KEYWORD) return child;
         }
         return null;
     }

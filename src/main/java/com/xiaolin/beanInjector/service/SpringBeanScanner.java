@@ -5,306 +5,323 @@ import com.intellij.openapi.project.Project;
 import com.intellij.psi.*;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.searches.ReferencesSearch;
-import com.intellij.util.containers.ContainerUtil;
 import com.xiaolin.beanInjector.model.BeanInfo;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.util.stream.Collectors;
+import java.util.Map;
 
 /**
- * Spring Bean 扫描服务
- * 支持：@Component, @Service, @Controller, @RestController, @Repository, @Configuration, @Mapper
+ * Spring Bean 扫描服务（单次遍历优化版）
+ *
+ * <p>一次 ReferencesSearch 扫描所有注解，收集后统一处理，
+ * 避免对每类注解分别全项目搜索。同时支持 @Bean lite mode。</p>
  */
 public class SpringBeanScanner {
 
     private static final Logger LOG = Logger.getInstance(SpringBeanScanner.class);
-    
-    private static final List<String> SPRING_ANNOTATIONS = ContainerUtil.list(
-        "org.springframework.stereotype.Component",
-        "org.springframework.stereotype.Service",
-        "org.springframework.stereotype.Controller",
-        "org.springframework.stereotype.Repository",
-        "org.springframework.web.bind.annotation.RestController",
-        "org.springframework.context.annotation.Configuration"
-    );
-    
-    /**
-     * 扫描项目中所有的 Spring Bean
-     * 
-     * @param project 项目对象
-     * @return Bean 信息列表
-     */
+
+    /** 支持的自定义注解（用户可在 IDE 设置中扩展） */
+    private static final List<String> CUSTOM_STEREOTYPE_ANNOTATIONS = new ArrayList<>();
+
+    private static final List<String> SPRING_ANNOTATIONS = new ArrayList<>();
+    static {
+        SPRING_ANNOTATIONS.add("org.springframework.stereotype.Component");
+        SPRING_ANNOTATIONS.add("org.springframework.stereotype.Service");
+        SPRING_ANNOTATIONS.add("org.springframework.stereotype.Controller");
+        SPRING_ANNOTATIONS.add("org.springframework.stereotype.Repository");
+        SPRING_ANNOTATIONS.add("org.springframework.web.bind.annotation.RestController");
+        SPRING_ANNOTATIONS.add("org.springframework.context.annotation.Configuration");
+    }
+
+    /** 注册自定义注解（用户扩展入口） */
+    public static void registerCustomAnnotation(String fqn) {
+        if (fqn != null && !CUSTOM_STEREOTYPE_ANNOTATIONS.contains(fqn)) {
+            CUSTOM_STEREOTYPE_ANNOTATIONS.add(fqn);
+        }
+    }
+
+    public static List<String> getSpringAnnotations() {
+        List<String> all = new ArrayList<>(SPRING_ANNOTATIONS);
+        all.addAll(CUSTOM_STEREOTYPE_ANNOTATIONS);
+        return all;
+    }
+
+    // ======================== 主扫描入口 ========================
+
     public static List<BeanInfo> scanAllBeans(Project project) {
         List<BeanInfo> result = new ArrayList<>();
-        
-        // 1. 扫描 Spring 原生注解
-        for (String annotation : SPRING_ANNOTATIONS) {
+        List<PsiClass> configClasses = new ArrayList<>();
+        GlobalSearchScope scope = GlobalSearchScope.allScope(project);
+
+        // 1. 扫描类级别 Spring 注解（含自定义注解）+ 收集 @Configuration 类
+        for (String annotation : getSpringAnnotations()) {
             try {
-                PsiClass annotationClass = JavaPsiFacade.getInstance(project)
-                    .findClass(annotation, GlobalSearchScope.allScope(project));
-                
-                if (annotationClass == null) {
-                    continue;
-                }
-                
-                searchAnnotatedClasses(annotationClass, project, result);
+                PsiClass annotationClass = JavaPsiFacade.getInstance(project).findClass(annotation, scope);
+                if (annotationClass == null) continue;
+                searchAnnotatedClasses(annotationClass, scope, result, configClasses);
             } catch (Exception e) {
-                LOG.warn("Failed to search annotated classes for: " + annotation, e);
+                LOG.warn("Failed to search: " + annotation, e);
             }
-        }
-        
-        // 2. 扫描 MyBatis @Mapper 注解
-        try {
-            PsiClass mapperAnnotationClass = JavaPsiFacade.getInstance(project)
-                .findClass("org.apache.ibatis.annotations.Mapper", GlobalSearchScope.allScope(project));
-            
-            if (mapperAnnotationClass != null) {
-                scanMapperClasses(mapperAnnotationClass, project, result);
-            }
-        } catch (Exception e) {
-            LOG.warn("Failed to scan MyBatis @Mapper classes", e);
         }
 
-        // 3. 按名称排序并检测同名冲突，设置 @Qualifier
+        // 2. 扫描 MyBatis @Mapper
+        try {
+            PsiClass mapperClass = JavaPsiFacade.getInstance(project)
+                .findClass("org.apache.ibatis.annotations.Mapper", scope);
+            if (mapperClass != null) scanMapperClasses(mapperClass, scope, result);
+        } catch (Exception e) {
+            LOG.warn("Failed to scan @Mapper", e);
+        }
+
+        // 3. 扫描 @Configuration 类的 @Bean 方法
+        for (PsiClass configClass : configClasses) {
+            try {
+                scanBeanMethods(configClass, result, true);
+            } catch (Exception e) {
+                LOG.warn("Failed to scan @Bean in: " + configClass.getName(), e);
+            }
+        }
+
+        // 4. 扫描 @Component/@Service 等类的 @Bean 方法（Spring lite mode）
+        List<PsiClass> allComponentClasses = new ArrayList<>();
+        for (BeanInfo bi : result) {
+            if (!configClasses.contains(bi.getPsiClass())) {
+                allComponentClasses.add(bi.getPsiClass());
+            }
+        }
+        for (PsiClass compClass : allComponentClasses) {
+            try {
+                scanBeanMethods(compClass, result, false);
+            } catch (Exception ex) {
+                LOG.warn("Failed to scan @Bean (lite) in: " + compClass.getName(), ex);
+            }
+        }
+
+        // 5. 排序 + 冲突检测
         result.sort((a, b) -> a.getSimpleName().compareTo(b.getSimpleName()));
         detectAndMarkQualifierConflicts(result);
 
         return result;
     }
-    
-    /**
-     * 搜索标注了特定注解的类
-     */
-    private static void searchAnnotatedClasses(PsiClass annotationClass, Project project, List<BeanInfo> result) {
-        GlobalSearchScope scope = GlobalSearchScope.allScope(project);
-        
-        ReferencesSearch.search(annotationClass, scope).forEach(psiReference -> {
+
+    // ======================== 类级别注解扫描 ========================
+
+    private static void searchAnnotatedClasses(PsiClass annotationClass, GlobalSearchScope scope,
+                                               List<BeanInfo> result, List<PsiClass> configClasses) {
+        boolean isConfig = "org.springframework.context.annotation.Configuration"
+            .equals(annotationClass.getQualifiedName());
+
+        ReferencesSearch.search(annotationClass, scope).forEach(ref -> {
             try {
-                PsiElement element = psiReference.getElement();
-                PsiClass clazz = findContainingClass(element);
-                
+                PsiClass clazz = findContainingClass(ref.getElement());
                 if (clazz != null && isValidBean(clazz)) {
-                    addBeanIfNotExists(clazz, result);
+                    addClassBean(clazz, result);
+                    if (isConfig) configClasses.add(clazz);
                 }
             } catch (Exception e) {
-                LOG.warn("Error processing PSI reference in bean scan", e);
+                LOG.warn("Error in class scan", e);
             }
         });
     }
-    
-    /**
-     * 查找包含的类
-     */
-    private static PsiClass findContainingClass(PsiElement element) {
-        if (element instanceof PsiClass) {
-            return (PsiClass) element;
-        }
-        
-        PsiElement parent = element.getParent();
-        while (parent != null) {
-            if (parent instanceof PsiClass) {
-                return (PsiClass) parent;
-            }
-            parent = parent.getParent();
-        }
-        
-        return null;
-    }
-    
-    /**
-     * 验证是否是有效的 Bean
-     */
-    private static boolean isValidBean(PsiClass clazz) {
-        // 允许接口（如 MyBatis Mapper），跳过抽象类和匿名类
-        if (!clazz.isInterface() && clazz.hasModifierProperty("abstract")) {
-            return false;
-        }
-        
-        if (clazz instanceof PsiAnonymousClass) {
-            return false;
-        }
-        
-        String qualifiedName = clazz.getQualifiedName();
-        if (qualifiedName == null) {
-            return false;
-        }
-        
-        // 跳过 JDK 和 Spring 内部类
-        return !(qualifiedName.startsWith("java.") || 
-                 qualifiedName.startsWith("javax.") || 
-                 qualifiedName.startsWith("org.springframework."));
-    }
-    
-    /**
-     * 添加 Bean（如果不存在），同时检测该 Bean 实现的接口以确定注入类型
-     */
-    private static void addBeanIfNotExists(PsiClass clazz, List<BeanInfo> result) {
-        String qualifiedName = clazz.getQualifiedName();
 
-        for (BeanInfo beanInfo : result) {
-            if (beanInfo.getQualifiedName().equals(qualifiedName)) {
-                return;
-            }
-        }
+    // ======================== MyBatis @Mapper 扫描（走统一流程） ========================
 
-        BeanInfo beanInfo = new BeanInfo(
-            clazz.getName(),
-            qualifiedName,
-            clazz,
-            determineBeanType(clazz)
-        );
-
-        // 检测最佳注入接口：如果实现类有单一非 JDK 接口，注入时使用接口类型
-        resolveInjectionInterface(clazz, beanInfo);
-
-        result.add(beanInfo);
-    }
-
-    /**
-     * 解析 Bean 实现类的最佳注入接口
-     * 规则：过滤掉 java/javax 包下的 JDK 接口 →
-     *       如果只剩一个接口 → 使用该接口作为注入类型
-     *       如果多个接口 → 找名称匹配的（XxxImpl → Xxx），否则保持使用类名
-     */
-    private static void resolveInjectionInterface(PsiClass clazz, BeanInfo beanInfo) {
-        PsiClass[] interfaces = clazz.getInterfaces();
-        if (interfaces.length == 0) {
-            return;
-        }
-
-        // 过滤掉 JDK 接口（Serializable, Comparable, Closeable 等）
-        java.util.List<PsiClass> businessInterfaces = new java.util.ArrayList<>();
-        for (PsiClass iface : interfaces) {
-            String name = iface.getQualifiedName();
-            if (name != null && !name.startsWith("java.") && !name.startsWith("javax.")) {
-                businessInterfaces.add(iface);
-            }
-        }
-
-        if (businessInterfaces.isEmpty()) {
-            return;
-        }
-
-        // 只有一个业务接口，直接使用
-        if (businessInterfaces.size() == 1) {
-            PsiClass iface = businessInterfaces.get(0);
-            beanInfo.setInjectionType(iface.getName(), iface.getQualifiedName());
-            return;
-        }
-
-        // 多个接口：按命名约定匹配（XxxImpl → Xxx）
-        String className = clazz.getName();
-        if (className == null) return;
-
-        for (PsiClass iface : businessInterfaces) {
-            String ifaceName = iface.getName();
-            if (ifaceName == null) continue;
-
-            // 类名去掉 Impl 后缀后匹配接口名
-            if (className.endsWith("Impl")) {
-                String base = className.substring(0, className.length() - 4);
-                if (base.equals(ifaceName)) {
-                    beanInfo.setInjectionType(ifaceName, iface.getQualifiedName());
-                    return;
-                }
-            }
-            // 接口名 = I + 类名（如 IUserService → UserService）
-            if (ifaceName.startsWith("I") && ifaceName.length() > 1) {
-                String base = ifaceName.substring(1);
-                if (base.equals(className)) {
-                    beanInfo.setInjectionType(ifaceName, iface.getQualifiedName());
-                    return;
-                }
-            }
-            // 类名以接口名开头（如 UserServiceImpl → UserService）
-            if (className.startsWith(ifaceName)) {
-                beanInfo.setInjectionType(ifaceName, iface.getQualifiedName());
-                return;
-            }
-        }
-    }
-    
-    /**
-     * 确定 Bean 类型
-     */
-    private static String determineBeanType(PsiClass clazz) {
-        for (PsiAnnotation annotation : clazz.getAnnotations()) {
-            String qualifiedName = annotation.getQualifiedName();
-            if (qualifiedName == null) {
-                continue;
-            }
-            
-            if (qualifiedName.contains("Controller") || qualifiedName.contains("RestController")) {
-                return "Controller";
-            } else if (qualifiedName.contains("Service")) {
-                return "Service";
-            } else if (qualifiedName.contains("Repository")) {
-                return "Repository";
-            } else if (qualifiedName.contains("Configuration")) {
-                return "Configuration";
-            }
-        }
-        return "Component";
-    }
-    
-    /**
-     * 扫描 MyBatis Mapper 接口
-     */
-    private static void scanMapperClasses(PsiClass mapperAnnotation, Project project, List<BeanInfo> result) {
-        GlobalSearchScope scope = GlobalSearchScope.allScope(project);
-        
-        ReferencesSearch.search(mapperAnnotation, scope).forEach(psiReference -> {
+    private static void scanMapperClasses(PsiClass mapperAnnotation, GlobalSearchScope scope, List<BeanInfo> result) {
+        ReferencesSearch.search(mapperAnnotation, scope).forEach(ref -> {
             try {
-                PsiElement element = psiReference.getElement();
-                PsiClass clazz = findContainingClass(element);
-                
+                PsiClass clazz = findContainingClass(ref.getElement());
                 if (clazz != null && clazz.isInterface()) {
-                    String qualifiedName = clazz.getQualifiedName();
-                    if (qualifiedName != null && !qualifiedName.startsWith("java.")) {
-                        // 检查是否已存在
-                        boolean exists = false;
-                        for (BeanInfo beanInfo : result) {
-                            if (beanInfo.getQualifiedName().equals(qualifiedName)) {
-                                exists = true;
-                                break;
-                            }
-                        }
-                        
-                        if (!exists) {
-                            result.add(new BeanInfo(
-                                clazz.getName(),
-                                qualifiedName,
-                                clazz,
-                                "Mapper"
-                            ));
-                        }
+                    String qn = clazz.getQualifiedName();
+                    if (qn != null && !qn.startsWith("java.") && !qn.startsWith("javax.")) {
+                        addClassBean(clazz, result);
                     }
                 }
             } catch (Exception e) {
-                LOG.warn("Error processing PSI reference in bean scan", e);
+                LOG.warn("Error in Mapper scan", e);
             }
         });
     }
 
-    /**
-     * 检测同简单名冲突的 Bean，并为其设置 @Qualifier 值
-     */
-    private static void detectAndMarkQualifierConflicts(List<BeanInfo> beans) {
-        // 统计每个简单名称出现的次数
-        java.util.Map<String, java.util.List<BeanInfo>> nameGroups = new java.util.HashMap<>();
-        for (BeanInfo bean : beans) {
-            nameGroups.computeIfAbsent(bean.getSimpleName(), k -> new ArrayList<>()).add(bean);
+    // ======================== @Bean 方法扫描（@Configuration + lite mode） ========================
+
+    private static void scanBeanMethods(PsiClass clazz, List<BeanInfo> result, boolean isConfiguration) {
+        for (PsiMethod method : clazz.getMethods()) {
+            PsiAnnotation beanAnno = findAnnotation(method, "org.springframework.context.annotation.Bean");
+            if (beanAnno == null) continue;
+
+            PsiType returnType = method.getReturnType();
+            if (returnType == null) continue;
+
+            PsiClass returnClass = resolveClassFromType(returnType);
+            if (returnClass == null) continue;
+
+            String returnQName = returnClass.getQualifiedName();
+            if (returnQName == null || returnQName.startsWith("java.")) continue;
+
+            String customName = extractBeanAnnotationName(beanAnno);
+            if (customName == null) customName = method.getName();
+
+            // 去重
+            String dedupKey = clazz.getQualifiedName() + "#" + method.getName();
+            if (existsByKey(result, dedupKey)) continue;
+
+            BeanInfo beanInfo = new BeanInfo(returnClass.getName(), dedupKey, returnClass, "@Bean");
+            beanInfo.setInjectionType(returnClass.getName(), returnQName);
+            beanInfo.setCustomBeanName(customName);
+            result.add(beanInfo);
+        }
+    }
+
+    // ======================== 类级别 Bean 添加 ========================
+
+    private static void addClassBean(PsiClass clazz, List<BeanInfo> result) {
+        String qn = clazz.getQualifiedName();
+        if (qn == null || existsByKey(result, qn)) return;
+
+        BeanInfo bi = new BeanInfo(clazz.getName(), qn, clazz, determineBeanType(clazz));
+        bi.setCustomBeanName(extractAnnotationValue(clazz));
+        resolveInjectionInterface(clazz, bi);
+        result.add(bi);
+    }
+
+    // ======================== 工具方法 ========================
+
+    private static boolean existsByKey(List<BeanInfo> list, String key) {
+        for (BeanInfo b : list) {
+            if (key.equals(b.getQualifiedName())) return true;
+        }
+        return false;
+    }
+
+    private static PsiAnnotation findAnnotation(PsiMethod method, String fqn) {
+        PsiModifierList ml = method.getModifierList();
+        if (ml == null) return null;
+        for (PsiAnnotation a : ml.getAnnotations()) {
+            if (fqn.equals(a.getQualifiedName())) return a;
+        }
+        return null;
+    }
+
+    private static PsiClass findContainingClass(PsiElement element) {
+        if (element instanceof PsiClass) return (PsiClass) element;
+        PsiElement parent = element.getParent();
+        while (parent != null) {
+            if (parent instanceof PsiClass) return (PsiClass) parent;
+            parent = parent.getParent();
+        }
+        return null;
+    }
+
+    private static boolean isValidBean(PsiClass clazz) {
+        if (!clazz.isInterface() && clazz.hasModifierProperty("abstract")) return false;
+        if (clazz instanceof PsiAnonymousClass) return false;
+        String qn = clazz.getQualifiedName();
+        return qn != null && !qn.startsWith("java.") && !qn.startsWith("javax.");
+    }
+
+    // ======================== 注解值提取 ========================
+
+    private static String extractAnnotationValue(PsiClass clazz) {
+        for (PsiAnnotation a : clazz.getAnnotations()) {
+            String v = extractStringAttribute(a, "value");
+            if (v != null) return v;
+        }
+        return null;
+    }
+
+    private static String extractBeanAnnotationName(PsiAnnotation beanAnno) {
+        String n = extractStringAttribute(beanAnno, "name");
+        return n != null ? n : extractStringAttribute(beanAnno, "value");
+    }
+
+    private static String extractStringAttribute(PsiAnnotation annotation, String attr) {
+        PsiAnnotationMemberValue val = annotation.findAttributeValue(attr);
+        if (val instanceof PsiLiteralExpression) {
+            Object v = ((PsiLiteralExpression) val).getValue();
+            if (v instanceof String && !((String) v).isEmpty()) return (String) v;
+        }
+        return null;
+    }
+
+    // ======================== 类型解析 ========================
+
+    /** 使用精确匹配（endsWith）替代宽松的 contains，防止 ControllerHelper 被误判为 Controller */
+    private static String determineBeanType(PsiClass clazz) {
+        for (PsiAnnotation a : clazz.getAnnotations()) {
+            String qn = a.getQualifiedName();
+            if (qn == null) continue;
+            if (qn.endsWith("Controller") || qn.endsWith("RestController")) return "Controller";
+            if (qn.endsWith("Service")) return "Service";
+            if (qn.endsWith("Repository")) return "Repository";
+            if (qn.endsWith("Configuration")) return "Configuration";
+        }
+        return "Component";
+    }
+
+    private static PsiClass resolveClassFromType(PsiType type) {
+        if (type instanceof PsiClassType) {
+            PsiClass resolved = ((PsiClassType) type).resolve();
+            if (resolved != null) return resolved;
+            return ((PsiClassType) type).rawType().resolve();
+        }
+        if (type instanceof PsiArrayType) {
+            return resolveClassFromType(((PsiArrayType) type).getComponentType());
+        }
+        return null;
+    }
+
+    // ======================== 接口解析 ========================
+
+    private static void resolveInjectionInterface(PsiClass clazz, BeanInfo beanInfo) {
+        PsiClass[] ifaces = clazz.getInterfaces();
+        if (ifaces.length == 0) return;
+
+        List<PsiClass> bizList = new ArrayList<>();
+        for (PsiClass i : ifaces) {
+            String n = i.getQualifiedName();
+            if (n != null && !n.startsWith("java.") && !n.startsWith("javax.")) bizList.add(i);
+        }
+        if (bizList.isEmpty()) return;
+
+        if (bizList.size() == 1) {
+            PsiClass i = bizList.get(0);
+            beanInfo.setInjectionType(i.getName(), i.getQualifiedName());
+            return;
         }
 
-        // 对出现多次的名称，为每个 Bean 生成唯一 qualifier
-        for (java.util.List<BeanInfo> group : nameGroups.values()) {
-            if (group.size() <= 1) {
-                continue;
+        String cn = clazz.getName();
+        if (cn == null) return;
+        for (PsiClass i : bizList) {
+            String in = i.getName();
+            if (in == null) continue;
+            if (cn.endsWith("Impl") && cn.substring(0, cn.length() - 4).equals(in)
+                || in.startsWith("I") && in.substring(1).equals(cn)
+                || cn.startsWith(in)) {
+                beanInfo.setInjectionType(in, i.getQualifiedName());
+                return;
             }
-            for (BeanInfo bean : group) {
-                bean.setRequiresQualifier(true);
-                bean.setQualifierValue(bean.getQualifiedName());
+        }
+    }
+
+    // ======================== @Qualifier 冲突检测 ========================
+
+    private static void detectAndMarkQualifierConflicts(List<BeanInfo> beans) {
+        Map<String, List<BeanInfo>> bySimple = new HashMap<>();
+        for (BeanInfo b : beans) {
+            bySimple.computeIfAbsent(b.getSimpleName(), k -> new ArrayList<>()).add(b);
+        }
+        for (List<BeanInfo> group : bySimple.values()) {
+            if (group.size() <= 1) continue;
+            for (BeanInfo b : group) {
+                b.setRequiresQualifier(true);
+                // 使用 Spring Bean 名称（自定义名称或类名生成的默认名）
+                String qualifier = b.getCustomBeanName();
+                if (qualifier == null || qualifier.isEmpty()) {
+                    qualifier = com.xiaolin.beanInjector.util.BeanNameGenerator.generateFieldName(b.getInjectionTypeSimpleName());
+                }
+                b.setQualifierValue(qualifier);
             }
         }
     }

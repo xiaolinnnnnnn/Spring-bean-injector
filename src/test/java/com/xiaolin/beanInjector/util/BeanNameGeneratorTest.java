@@ -186,6 +186,99 @@ class BeanNameGeneratorTest {
         }
     }
 
+    // ======================== 自定义名称优先级 ========================
+
+    @Nested
+    @DisplayName("命名优先级：自定义名称 > 类名策略")
+    class CustomNamePriority {
+
+        @ParameterizedTest(name = "custom=\"{0}\", class=\"{1}\" → \"{2}\"")
+        @CsvSource(delimiter = '|', textBlock = """
+            redisTemplate | RedisTemplate     | redisTemplate
+            myService    | UserServiceImpl   | myService
+                         | UserService       | userService
+                         | IUserService      | userService
+                         | URLHandler        | URLHandler
+                         | DAOImpl           | DAOImpl
+            myBean       | URLHandler        | myBean
+            customName   | IOrderRepository  | customName
+            test         |                   | test
+            """)
+        @DisplayName("自定义名称存在时直接使用；为 null/空时退回类名策略")
+        void customNamePriority(String customName, String className, String expected) {
+            assertEquals(expected, BeanNameGenerator.generateFieldName(customName, className));
+        }
+    }
+
+    @Nested
+    @DisplayName("@Bean/@Component/@Service 等注解自定义名称场景")
+    class AnnotationCustomNames {
+
+        @ParameterizedTest(name = "\"{0}\" @Bean(\"{1}\") → field \"{2}\"")
+        @CsvSource(delimiter = '|', textBlock = """
+            RedisTemplate | redisTemplate     | redisTemplate
+            RedisTemplate |                   | redisTemplate
+            DataSource    | dataSource        | dataSource
+            DataSource    |                   | dataSource
+            MyService     | customServiceName | customServiceName
+            String        | greeting          | greeting
+            """)
+        @DisplayName("@Bean 方法：有自定义名 / 无自定义名（退回类名）")
+        void beanMethodNaming(String className, String customName, String expected) {
+            assertEquals(expected, BeanNameGenerator.generateFieldName(customName, className));
+        }
+
+        @ParameterizedTest(name = "\"{0}\" @Component(\"{1}\") → field \"{2}\"")
+        @CsvSource(delimiter = '|', textBlock = """
+            EmailService    | emailService    | emailService
+            EmailService    |                 | emailService
+            UserRepository  | userRepo        | userRepo
+            UserRepository  |                 | userRepository
+            OrderController |                 | orderController
+            IOrderService   |                 | orderService
+            URLHandler      |                 | URLHandler
+            DAOImpl         |                 | DAOImpl
+            MyBatisConfig   |                 | myBatisConfig
+            """)
+        @DisplayName("@Component/@Service/@Repository/@Controller：有自定义名 / 无自定义名（退回类名）")
+        void componentNaming(String className, String customName, String expected) {
+            assertEquals(expected, BeanNameGenerator.generateFieldName(customName, className));
+        }
+    }
+
+    // ======================== 边界场景 ========================
+
+    @Nested
+    @DisplayName("边界场景")
+    class EdgeCases {
+
+        @Test
+        @DisplayName("@Bean 名称为空字符串时退回类名")
+        void emptyCustomNameFallsBack() {
+            assertEquals("userService", BeanNameGenerator.generateFieldName("", "UserService"));
+        }
+
+        @Test
+        @DisplayName("自定义名称和类名均为 null → \"\"")
+        void bothNull() {
+            assertEquals("", BeanNameGenerator.generateFieldName((String) null, (String) null));
+        }
+
+        @Test
+        @DisplayName("仅自定义名称非空 → 使用自定义名称")
+        void onlyCustomName() {
+            assertEquals("myBean", BeanNameGenerator.generateFieldName("myBean", (String) null));
+        }
+
+        @Test
+        @DisplayName("连续大写的类名 + 自定义名称")
+        void upperCaseWithCustomName() {
+            assertEquals("myHandler", BeanNameGenerator.generateFieldName("myHandler", "URLHandler"));
+            assertEquals("URLHandler", BeanNameGenerator.generateFieldName(null, "URLHandler"));
+            assertEquals("DAOImpl", BeanNameGenerator.generateFieldName(null, "DAOImpl"));
+        }
+    }
+
     // ======================== 回归：与现有注入逻辑兼容 ========================
 
     @Nested

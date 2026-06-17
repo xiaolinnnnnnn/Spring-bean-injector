@@ -37,10 +37,74 @@ public final class BeanNameGenerator {
         I_PREFIX_AWARE
     }
 
+    /** 支持动态切换默认策略（通过 IDE 设置） */
+    private static volatile Strategy globalStrategy = Strategy.I_PREFIX_AWARE;
+
     private BeanNameGenerator() {}
 
+    /** 设置全局默认策略 */
+    public static void setGlobalStrategy(Strategy strategy) {
+        if (strategy != null) globalStrategy = strategy;
+    }
+
+    /** 获取当前全局策略 */
+    public static Strategy getGlobalStrategy() {
+        return globalStrategy;
+    }
+
     /**
-     * 使用默认策略生成字段名
+     * 使用命名优先级生成字段名：优先使用注解显式配置的自定义名称，
+     * 否则退回到基于类名的智能命名策略。
+     *
+     * @param customName 注解中显式配置的名称（如 @Bean("xxx")），可为 null
+     * @param className  类简单名称（备用）
+     * @return 字段名
+     */
+    public static String generateFieldName(String customName, String className) {
+        if (customName != null && !customName.isEmpty()) {
+            return validateAndSanitize(customName, className);
+        }
+        return generateFieldName(className);
+    }
+
+    /**
+     * 校验自定义名称是否为合法 Java 标识符。如果不合法，
+     * 将非法字符替换为下划线后返回；如果替换后仍不合法则退回类名策略。
+     */
+    private static String validateAndSanitize(String name, String fallbackClassName) {
+        if (name == null || name.isEmpty()) return generateFieldName(fallbackClassName);
+
+        // 快速路径：已经是合法的 Java 标识符
+        if (Character.isJavaIdentifierStart(name.charAt(0))) {
+            boolean valid = true;
+            for (int i = 1; i < name.length(); i++) {
+                if (!Character.isJavaIdentifierPart(name.charAt(i))) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (valid) return name;
+        }
+
+        // 清理非法字符
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (i == 0 ? Character.isJavaIdentifierStart(c) : Character.isJavaIdentifierPart(c)) {
+                sb.append(c);
+            } else {
+                sb.append('_');
+            }
+        }
+        String sanitized = sb.toString();
+        if (sanitized.isEmpty() || !Character.isJavaIdentifierStart(sanitized.charAt(0))) {
+            return generateFieldName(fallbackClassName);
+        }
+        return sanitized;
+    }
+
+    /**
+     * 使用默认策略生成字段名（无自定义名称的快速路径）
      */
     public static String generateFieldName(String className) {
         return generateFieldName(className, DEFAULT_STRATEGY);

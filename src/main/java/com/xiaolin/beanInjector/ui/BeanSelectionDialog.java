@@ -46,11 +46,18 @@ public class BeanSelectionDialog extends DialogWrapper {
     private volatile boolean dataLoaded = false;
     private JLabel statusLabel;
     
-    /**
-     * 应用级缓存 - 存储最后一次扫描的 Bean 列表
-     * 使用静态变量在同一个 IDE 实例的所有对话框之间共享
-     */
-    private static CachedBeanData cachedData = new CachedBeanData();
+    /** 项目级缓存 Key，项目关闭时自动释放，避免静态持有 PsiClass 导致内存泄漏 */
+    private static final com.intellij.openapi.util.Key<CachedBeanData> CACHE_KEY =
+        com.intellij.openapi.util.Key.create("SpringBeanInjector.cache");
+
+    private CachedBeanData getCache() {
+        CachedBeanData data = project.getUserData(CACHE_KEY);
+        if (data == null) {
+            data = new CachedBeanData();
+            project.putUserData(CACHE_KEY, data);
+        }
+        return data;
+    }
     
     /**
      * 标记当前对话框是否已经注册了文件变化监听器
@@ -150,9 +157,9 @@ public class BeanSelectionDialog extends DialogWrapper {
      */
     private void loadBeansWithCache() {
         // 首先检查是否有缓存数据
-        if (cachedData.hasCache()) {
+        if (getCache().hasCache()) {
             // 立即显示缓存数据
-            allBeans = cachedData.getBeans();
+            allBeans = getCache().getBeans();
             dataLoaded = true;
             displayBeanList(allBeans);
             updateStatus("Showing cached beans (" + allBeans.size() + " beans)");
@@ -192,7 +199,7 @@ public class BeanSelectionDialog extends DialogWrapper {
                     newBeans = SpringBeanScanner.scanAllBeans(project);
                     hasChanges = checkForChanges(newBeans);
                     if (hasChanges) {
-                        cachedData.setBeans(newBeans);
+                        getCache().setBeans(newBeans);
                         cacheDirty = false;
                     }
                 });
@@ -206,7 +213,7 @@ public class BeanSelectionDialog extends DialogWrapper {
                         boolean hasChanges = checkForChanges(newBeans);
                         
                         // 更新缓存
-                        cachedData.setBeans(newBeans);
+                        getCache().setBeans(newBeans);
                         cacheDirty = false;
                         
                         // 更新当前显示的列表
@@ -252,7 +259,7 @@ public class BeanSelectionDialog extends DialogWrapper {
      * @return 如果有变化返回 true
      */
     private boolean checkForChanges(List<BeanInfo> newBeans) {
-        List<BeanInfo> oldBeans = cachedData.getBeans();
+        List<BeanInfo> oldBeans = getCache().getBeans();
         
         // 如果之前没有缓存，肯定有变化
         if (oldBeans == null || oldBeans.isEmpty()) {

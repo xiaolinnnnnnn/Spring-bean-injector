@@ -27,6 +27,8 @@ public class BeanInfo {
     /** 注入时使用的全限定名（接口名或类名） */
     private String injectionTypeQualifiedName;
 
+    /** 注解中显式配置的自定义 Bean 名称（@Bean("xxx")、@Component("xxx") 等）；null 表示未配置 */
+    private String customBeanName;
     private boolean requiresQualifier;
     private String qualifierValue;
 
@@ -35,9 +37,17 @@ public class BeanInfo {
         this.qualifiedName = qualifiedName;
         this.psiClass = psiClass;
         this.beanType = beanType;
-        // 默认注入类型就是 Bean 类自身
         this.injectionTypeSimpleName = simpleName;
         this.injectionTypeQualifiedName = qualifiedName;
+    }
+
+    /** 设置注解中显式配置的自定义 Bean 名称 */
+    public void setCustomBeanName(String customBeanName) {
+        this.customBeanName = customBeanName;
+    }
+
+    public String getCustomBeanName() {
+        return customBeanName;
     }
 
     /**
@@ -49,10 +59,10 @@ public class BeanInfo {
     }
 
     /**
-     * 获取字段名（基于注入类型的简单名称 decapitalize）
+     * 获取字段名：优先使用注解自定义名称 → 否则退回到基于注入类型简单名称的智能命名
      */
     public String getFieldName() {
-        return BeanNameGenerator.generateFieldName(injectionTypeSimpleName);
+        return BeanNameGenerator.generateFieldName(customBeanName, injectionTypeSimpleName);
     }
 
     // Getters
@@ -102,6 +112,9 @@ public class BeanInfo {
         String base = simpleName;
         if (!simpleName.equals(injectionTypeSimpleName)) {
             base += " → " + injectionTypeSimpleName;
+        }
+        if (customBeanName != null && !customBeanName.isEmpty()) {
+            base += " [@" + beanType + "(\"" + customBeanName + "\")]";
         }
         if (requiresQualifier) {
             return String.format("%s (%s) - %s [@Qualifier(\"%s\")]", base, beanType, qualifiedName, qualifierValue);

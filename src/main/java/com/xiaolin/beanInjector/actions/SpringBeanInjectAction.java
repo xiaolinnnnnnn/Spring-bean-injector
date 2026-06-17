@@ -5,14 +5,17 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.ui.popup.PopupStep;
 import com.intellij.openapi.ui.popup.util.BaseListPopupStep;
+import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiJavaFile;
+import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.xiaolin.beanInjector.injector.ConstructorInjector;
 import com.xiaolin.beanInjector.injector.FieldInjector;
@@ -23,89 +26,60 @@ import org.jetbrains.annotations.NotNull;
 import java.util.Arrays;
 import java.util.List;
 
-/**
- * Spring Boot Bean 注入的主 Action
- * 在右键菜单中显示 "Injecting a bean in Spring Boot"，包含两个子选项：
- * - Field Injection（字段注入）
- * - Constructor Injection（构造器注入）
- */
 public class SpringBeanInjectAction extends AnAction {
-    
-    /**
-     * 当前选中的 PsiClass（要注入 Bean 的类）
-     */
+
     private PsiClass currentClass;
-    
-    /**
-     * 当前编辑器
-     */
     private Editor currentEditor;
-    
-    /**
-     * 当前项目
-     */
     private Project currentProject;
-    
-    /**
-     * Action 执行的方法
-     * 当用户点击菜单项时调用
-     * 
-     * @param e Action 事件对象
-     */
+
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
-        // 获取必要的数据
         currentProject = e.getProject();
         currentEditor = e.getData(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR);
         PsiFile psiFile = e.getData(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE);
-        
-        if (currentProject == null || psiFile == null) {
-            return;
-        }
-        
-        // 获取当前类
-        currentClass = getClassAtCaret(psiFile, currentEditor);
-        
-        if (currentClass == null) {
-            Messages.showWarningDialog(
-                "Please place the cursor in a Java class",
-                "Invalid Location"
-            );
-            return;
-        }
-        
-        // 创建二级菜单选项
-        List<String> options = Arrays.asList("Field Injection", "Constructor Injection");
 
-        // 显示弹出菜单
+        if (currentProject == null || psiFile == null) return;
+
+        currentClass = getClassAtCaret(psiFile, currentEditor);
+        if (currentClass == null) {
+            Messages.showWarningDialog("Please place the cursor in a Java class", "Invalid Location");
+            return;
+        }
+
+        List<String> options = Arrays.asList(
+            "Field Injection (@Autowired)",
+            "Field Injection (@Resource)",
+            "Constructor Injection (Lombok)",
+            "Constructor Injection (generate)"
+        );
+
         JBPopupFactory.getInstance()
             .createListPopup(new BaseListPopupStep<>("Select Injection Type", options) {
                 @Override
                 public PopupStep<?> onChosen(String selectedValue, boolean finalChoice) {
                     return doFinalStep(() -> {
-                        if ("Field Injection".equals(selectedValue)) {
-                            showBeanSelectionDialog(InjectionType.FIELD);
-                        } else if ("Constructor Injection".equals(selectedValue)) {
-                            showBeanSelectionDialog(InjectionType.CONSTRUCTOR);
+                        if ("Field Injection (@Autowired)".equals(selectedValue)) {
+                            showBeanSelectionDialog(InjectionType.FIELD_AUTOWIRED);
+                        } else if ("Field Injection (@Resource)".equals(selectedValue)) {
+                            showBeanSelectionDialog(InjectionType.FIELD_RESOURCE);
+                        } else if ("Constructor Injection (Lombok)".equals(selectedValue)) {
+                            showBeanSelectionDialog(InjectionType.CONSTRUCTOR_LOMBOK);
+                        } else if ("Constructor Injection (generate)".equals(selectedValue)) {
+                            showBeanSelectionDialog(InjectionType.CONSTRUCTOR_EXPLICIT);
                         }
                     });
                 }
             })
             .showInBestPositionFor(e.getDataContext());
     }
-    
-    /**
-     * 更新 Action 的状态
-     * 决定菜单项是否可见/可用
-     * 
-     * @param e Action 事件对象
-     */
+
     @Override
     public void update(@NotNull AnActionEvent e) {
+        Project project = e.getProject();
         PsiFile psiFile = e.getData(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE);
         Editor editor = e.getData(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR);
 
-        if (psiFile == null) {
+        if (project == null || psiFile == null) {
             e.getPresentation().setEnabledAndVisible(false);
             return;
         }
@@ -126,102 +100,78 @@ public class SpringBeanInjectAction extends AnAction {
             }
         }
 
+        // 检查项目是否有 Spring 依赖（快速探测 @Component 注解类）
+        if (!hasSpringDependency(project)) {
+            e.getPresentation().setEnabled(false);
+            return;
+        }
+
         e.getPresentation().setEnabled(true);
         e.getPresentation().setVisible(true);
     }
-    
-    /**
-     * 指定 Action 执行的线程
-     * EDT: Event Dispatch Thread（UI 线程）
-     * 
-     * @return Action 更新线程
-     */
+
+    private boolean hasSpringDependency(Project project) {
+        // 查找 Spring @Component 注解类是否存在（轻量级探测）
+        PsiClass componentClass = JavaPsiFacade.getInstance(project)
+            .findClass("org.springframework.stereotype.Component", GlobalSearchScope.allScope(project));
+        return componentClass != null;
+    }
+
     @Override
     public @NotNull ActionUpdateThread getActionUpdateThread() {
         return ActionUpdateThread.BGT;
     }
-    
-    /**
-     * 获取光标所在位置的类
-     * 
-     * @param psiFile PSI 文件
-     * @param editor 编辑器
-     * @return PsiClass 对象，如果不在类中则返回 null
-     */
+
     private PsiClass getClassAtCaret(PsiFile psiFile, Editor editor) {
-        if (editor == null || psiFile == null) {
-            return null;
-        }
-        
+        if (editor == null || psiFile == null) return null;
         int offset = editor.getCaretModel().getOffset();
         PsiElement elementAtCaret = psiFile.findElementAt(offset);
-        
-        if (elementAtCaret == null) {
-            // 如果光标位置没有元素，尝试使用文件中的第一个类
-            return findFirstClass(psiFile);
-        }
-        
-        // 向上查找最近的 PsiClass
+        if (elementAtCaret == null) return findFirstClass(psiFile);
         PsiClass containingClass = PsiTreeUtil.getParentOfType(elementAtCaret, PsiClass.class);
-        
-        if (containingClass != null) {
-            return containingClass;
-        }
-        
-        // 如果没有找到包含的类，尝试查找文件中的类
-        return findFirstClass(psiFile);
+        return containingClass != null ? containingClass : findFirstClass(psiFile);
     }
-    
-    /**
-     * 查找 PSI 文件中的第一个类
-     * 
-     * @param psiFile PSI 文件
-     * @return 找到的 PsiClass，如果没有则返回 null
-     */
+
     private PsiClass findFirstClass(PsiFile psiFile) {
         if (psiFile instanceof PsiJavaFile) {
-            PsiJavaFile javaFile = (PsiJavaFile) psiFile;
-            PsiClass[] classes = javaFile.getClasses();
-            if (classes.length > 0) {
-                return classes[0];
-            }
+            PsiClass[] classes = ((PsiJavaFile) psiFile).getClasses();
+            if (classes.length > 0) return classes[0];
         }
         return null;
     }
-    
-    /**
-     * 显示 Bean 选择对话框
-     * 
-     * @param injectionType 注入类型（FIELD 或 CONSTRUCTOR）
-     */
+
     private void showBeanSelectionDialog(InjectionType injectionType) {
-        if (currentProject == null || currentClass == null) {
-            return;
-        }
+        if (currentProject == null || currentClass == null) return;
 
         BeanSelectionDialog dialog = new BeanSelectionDialog(currentProject);
         dialog.show();
 
         if (dialog.isOK()) {
             List<BeanInfo> selectedBeans = dialog.getSelectedBeans();
-
             if (selectedBeans != null && !selectedBeans.isEmpty()) {
                 for (BeanInfo selectedBean : selectedBeans) {
-                    if (injectionType == InjectionType.FIELD) {
-                        FieldInjector.injectField(currentProject, currentEditor, currentClass, selectedBean);
-                    } else if (injectionType == InjectionType.CONSTRUCTOR) {
-                        ConstructorInjector.injectConstructor(currentProject, currentEditor, currentClass, selectedBean);
+                    switch (injectionType) {
+                        case FIELD_AUTOWIRED:
+                            FieldInjector.injectField(currentProject, currentEditor, currentClass, selectedBean);
+                            break;
+                        case FIELD_RESOURCE:
+                            FieldInjector.injectFieldWithResource(currentProject, currentEditor, currentClass, selectedBean);
+                            break;
+                        case CONSTRUCTOR_LOMBOK:
+                            ConstructorInjector.injectLombok(currentProject, currentEditor, currentClass, selectedBean);
+                            break;
+                        case CONSTRUCTOR_EXPLICIT:
+                            ConstructorInjector.injectExplicitConstructor(currentProject, currentEditor, currentClass, selectedBean);
+                            break;
                     }
                 }
             }
         }
     }
-    
-    /**
-     * 注入类型枚举
-     */
+
     private enum InjectionType {
-        FIELD,
-        CONSTRUCTOR
+        FIELD_AUTOWIRED,
+        FIELD_RESOURCE,
+        CONSTRUCTOR_LOMBOK,
+        CONSTRUCTOR_EXPLICIT
     }
 }

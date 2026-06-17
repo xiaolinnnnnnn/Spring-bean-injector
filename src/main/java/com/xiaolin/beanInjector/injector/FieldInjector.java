@@ -16,45 +16,52 @@ import com.xiaolin.beanInjector.util.PsiUtil;
 public class FieldInjector {
     
     private static final String AUTOWIRED_ANNOTATION = "org.springframework.beans.factory.annotation.Autowired";
+    private static final String RESOURCE_ANNOTATION = "javax.annotation.Resource";
     private static final String QUALIFIER_ANNOTATION = "org.springframework.beans.factory.annotation.Qualifier";
-    
+
+    /** @Autowired 字段注入 */
     public static void injectField(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
+        injectFieldInternal(project, editor, psiClass, beanInfo, true);
+    }
+
+    /** @Resource 字段注入 */
+    public static void injectFieldWithResource(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
+        injectFieldInternal(project, editor, psiClass, beanInfo, false);
+    }
+
+    private static void injectFieldInternal(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo, boolean useAutowired) {
         WriteCommandAction.runWriteCommandAction(project, () -> {
-            // null 表示同名字段且同类型 → 重复注入，跳过
             String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getInjectionTypeQualifiedName());
-            if (fieldName == null) {
-                return;
-            }
+            if (fieldName == null) return;
 
             Document document = editor.getDocument();
-            insertFieldAtCaretPosition(editor, psiClass, beanInfo, fieldName);
+            insertFieldAtCaretPosition(editor, psiClass, beanInfo, fieldName, useAutowired);
             PsiDocumentManager.getInstance(project).commitDocument(document);
 
             CodeStyleManager.getInstance(project).reformat(psiClass);
 
             PsiUtil.addImportIfNecessary(psiClass, beanInfo.getInjectionTypeQualifiedName(), project);
-            PsiUtil.addImportIfNecessary(psiClass, AUTOWIRED_ANNOTATION, project);
+            PsiUtil.addImportIfNecessary(psiClass, useAutowired ? AUTOWIRED_ANNOTATION : RESOURCE_ANNOTATION, project);
             if (beanInfo.requiresQualifier()) {
                 PsiUtil.addImportIfNecessary(psiClass, QUALIFIER_ANNOTATION, project);
             }
         });
     }
-    
-    /**
-     * 在光标位置插入字段
-     */
-    private static void insertFieldAtCaretPosition(Editor editor, PsiClass psiClass, BeanInfo beanInfo, String fieldName) {
+
+    private static void insertFieldAtCaretPosition(Editor editor, PsiClass psiClass, BeanInfo beanInfo, String fieldName, boolean useAutowired) {
         Document document = editor.getDocument();
         int caretLine = editor.getCaretModel().getLogicalPosition().line;
-
         int classStartOffset = psiClass.getTextRange().getStartOffset();
         int classEndOffset = psiClass.getTextRange().getEndOffset();
-
         int insertOffset = PsiUtil.calculateInsertOffset(document, caretLine, classStartOffset, classEndOffset);
         String indent = PsiUtil.getLineIndent(document, insertOffset);
 
         StringBuilder fieldText = new StringBuilder();
-        fieldText.append(indent).append("@Autowired\n");
+        if (useAutowired) {
+            fieldText.append(indent).append("@Autowired\n");
+        } else {
+            fieldText.append(indent).append("@Resource\n");
+        }
         if (beanInfo.requiresQualifier()) {
             fieldText.append(indent).append("@Qualifier(\"").append(beanInfo.getQualifierValue()).append("\")\n");
         }
