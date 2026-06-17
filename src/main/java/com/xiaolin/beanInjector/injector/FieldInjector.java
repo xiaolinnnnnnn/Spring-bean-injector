@@ -5,6 +5,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.codeStyle.CodeStyleManager;
 import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.util.PsiUtil;
@@ -28,7 +29,9 @@ public class FieldInjector {
             }
 
             // 1. 在光标位置插入字段
+            Document document = editor.getDocument();
             insertFieldAtCaretPosition(editor, psiClass, beanInfo, fieldName);
+            PsiDocumentManager.getInstance(project).commitDocument(document);
 
             // 2. 格式化代码
             CodeStyleManager.getInstance(project).reformat(psiClass);

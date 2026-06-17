@@ -4,7 +4,13 @@ import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
-import com.intellij.psi.*;
+import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiElement;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiJavaFile;
+import com.intellij.psi.PsiModifierList;
+import com.intellij.psi.JavaTokenType;
 import com.intellij.psi.codeStyle.CodeStyleManager;
 import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.util.PsiUtil;
@@ -25,10 +31,14 @@ public class ConstructorInjector {
             }
 
             // 1. 先在光标位置插入字段
+            Document document = editor.getDocument();
             insertFieldAtCaretPosition(editor, psiClass, beanInfo, fieldName);
 
             // 2. 然后添加 @RequiredArgsConstructor 注解
-            addRequiredArgsConstructorAnnotation(psiClass, project);
+            addRequiredArgsConstructorAnnotation(psiClass, project, document);
+
+            // 提交文档，确保后续 PSI 操作（addImport, reformat）能正常执行
+            PsiDocumentManager.getInstance(project).commitDocument(document);
 
             // 3. 添加必要的导入
             PsiUtil.addImportIfNecessary(psiClass, beanInfo.getQualifiedName(), project);
@@ -68,30 +78,16 @@ public class ConstructorInjector {
     /**
      * 添加 @RequiredArgsConstructor 注解
      */
-    private static void addRequiredArgsConstructorAnnotation(PsiClass psiClass, Project project) {
+    private static void addRequiredArgsConstructorAnnotation(PsiClass psiClass, Project project, Document document) {
         PsiModifierList modifierList = psiClass.getModifierList();
         if (modifierList == null || modifierList.findAnnotation(REQUIRED_ARGS_CONSTRUCTOR) != null) {
             return;
         }
-        
-        PsiFile containingFile = psiClass.getContainingFile();
-        if (!(containingFile instanceof PsiJavaFile)) {
-            return;
-        }
-        
-        PsiJavaFile javaFile = (PsiJavaFile) containingFile;
-        Document document = PsiDocumentManager.getInstance(project).getDocument(javaFile);
-        
-        if (document == null) {
-            return;
-        }
-        
-        // 查找 public 关键字
+
         PsiElement publicKeyword = findPublicKeyword(modifierList);
-        int insertOffset = (publicKeyword != null) ? publicKeyword.getTextOffset() 
+        int insertOffset = (publicKeyword != null) ? publicKeyword.getTextOffset()
                                                     : psiClass.getTextRange().getStartOffset();
-        
-        // 插入注解
+
         document.insertString(insertOffset, "@RequiredArgsConstructor\n");
     }
     

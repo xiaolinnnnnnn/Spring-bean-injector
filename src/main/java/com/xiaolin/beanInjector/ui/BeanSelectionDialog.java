@@ -187,18 +187,15 @@ public class BeanSelectionDialog extends DialogWrapper {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 indicator.setIndeterminate(true);
-                
-                // 扫描所有 Bean
-                newBeans = SpringBeanScanner.scanAllBeans(project);
-                
-                // 检查是否有变化
-                hasChanges = checkForChanges(newBeans);
-                
-                // 如果有变化，更新缓存
-                if (hasChanges) {
-                    cachedData.setBeans(newBeans);
-                    cacheDirty = false;
-                }
+
+                ApplicationManager.getApplication().runReadAction(() -> {
+                    newBeans = SpringBeanScanner.scanAllBeans(project);
+                    hasChanges = checkForChanges(newBeans);
+                    if (hasChanges) {
+                        cachedData.setBeans(newBeans);
+                        cacheDirty = false;
+                    }
+                });
             }
             
             @Override

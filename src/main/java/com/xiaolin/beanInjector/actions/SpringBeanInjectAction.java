@@ -16,7 +16,6 @@ import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.xiaolin.beanInjector.injector.ConstructorInjector;
 import com.xiaolin.beanInjector.injector.FieldInjector;
-import com.xiaolin.beanInjector.injector.SetterInjector;
 import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.ui.BeanSelectionDialog;
 import org.jetbrains.annotations.NotNull;
@@ -76,21 +75,20 @@ public class SpringBeanInjectAction extends AnAction {
         }
         
         // 创建二级菜单选项
-        List<String> options = Arrays.asList("Field Injection", "Constructor Injection", "Setter Injection");
-        
+        List<String> options = Arrays.asList("Field Injection", "Constructor Injection");
+
         // 显示弹出菜单
         JBPopupFactory.getInstance()
             .createListPopup(new BaseListPopupStep<>("Select Injection Type", options) {
                 @Override
                 public PopupStep<?> onChosen(String selectedValue, boolean finalChoice) {
-                    if ("Field Injection".equals(selectedValue)) {
-                        showBeanSelectionDialog(InjectionType.FIELD);
-                    } else if ("Constructor Injection".equals(selectedValue)) {
-                        showBeanSelectionDialog(InjectionType.CONSTRUCTOR);
-                    } else if ("Setter Injection".equals(selectedValue)) {
-                        showBeanSelectionDialog(InjectionType.SETTER);
-                    }
-                    return FINAL_CHOICE;
+                    return doFinalStep(() -> {
+                        if ("Field Injection".equals(selectedValue)) {
+                            showBeanSelectionDialog(InjectionType.FIELD);
+                        } else if ("Constructor Injection".equals(selectedValue)) {
+                            showBeanSelectionDialog(InjectionType.CONSTRUCTOR);
+                        }
+                    });
                 }
             })
             .showInBestPositionFor(e.getDataContext());
@@ -140,7 +138,7 @@ public class SpringBeanInjectAction extends AnAction {
      */
     @Override
     public @NotNull ActionUpdateThread getActionUpdateThread() {
-        return ActionUpdateThread.EDT;
+        return ActionUpdateThread.BGT;
     }
     
     /**
@@ -213,8 +211,6 @@ public class SpringBeanInjectAction extends AnAction {
                         FieldInjector.injectField(currentProject, currentEditor, currentClass, selectedBean);
                     } else if (injectionType == InjectionType.CONSTRUCTOR) {
                         ConstructorInjector.injectConstructor(currentProject, currentEditor, currentClass, selectedBean);
-                    } else if (injectionType == InjectionType.SETTER) {
-                        SetterInjector.injectSetter(currentProject, currentEditor, currentClass, selectedBean);
                     }
                 }
             }
@@ -226,7 +222,6 @@ public class SpringBeanInjectAction extends AnAction {
      */
     private enum InjectionType {
         FIELD,
-        CONSTRUCTOR,
-        SETTER
+        CONSTRUCTOR
     }
 }
