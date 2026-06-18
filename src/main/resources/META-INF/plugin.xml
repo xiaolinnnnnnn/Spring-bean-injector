@@ -82,7 +82,11 @@
     <!-- Extension points defined by the plugin.
          Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->
     <extensions defaultExtensionNs="com.intellij">
-       
+        <applicationService serviceImplementation="com.xiaolin.beanInjector.settings.PluginSettings"/>
+        <applicationConfigurable instance="com.xiaolin.beanInjector.settings.PluginSettingsConfigurable"
+                                  id="com.xiaolin.beanInjector.settings"
+                                  displayName="Spring Bean Injector"
+                                  parentId="tools"/>
     </extensions>
     <actions>
         <!-- Spring Boot Bean 注入主菜单项 -->

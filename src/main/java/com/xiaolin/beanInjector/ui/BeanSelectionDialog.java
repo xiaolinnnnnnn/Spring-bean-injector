@@ -11,8 +11,10 @@ import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.ui.FormBuilder;
+import com.xiaolin.beanInjector.i18n.I18n;
 import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.service.SpringBeanScanner;
+import com.xiaolin.beanInjector.settings.PluginSettings;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -62,6 +64,8 @@ public class BeanSelectionDialog extends DialogWrapper {
 
     /** 折叠状态：记录当前折叠的分类名 */
     private final Set<String> collapsedCategories = new HashSet<>();
+    /** 按分类 key 存储 bean 列表（用于折叠展开时精确增删） */
+    private Map<String, List<BeanInfo>> beansByCategory = new LinkedHashMap<>();
 
     // ---- list item wrapper ----
 
@@ -105,7 +109,7 @@ public class BeanSelectionDialog extends DialogWrapper {
     public BeanSelectionDialog(Project project) {
         super(project, true);
         this.project = project;
-        setTitle("Select a bean to inject");
+        setTitle(I18n.get("dialog.title"));
         init();
     }
 
@@ -120,7 +124,7 @@ public class BeanSelectionDialog extends DialogWrapper {
         JPanel topPanel = new JPanel(new BorderLayout(5, 0));
         searchField = createSearchField();
         topPanel.add(searchField, BorderLayout.CENTER);
-        statusLabel = new JLabel("Loading beans...", SwingConstants.LEFT);
+        statusLabel = new JLabel(I18n.get("dialog.loading"), SwingConstants.LEFT);
         statusLabel.setForeground(Color.GRAY);
         topPanel.add(statusLabel, BorderLayout.EAST);
 
@@ -140,22 +144,39 @@ public class BeanSelectionDialog extends DialogWrapper {
                 if (idx >= 0 && idx < listModel.size()) {
                     ListItem item = listModel.get(idx);
                     if (item.isCategory()) {
-                        if (collapsedCategories.contains(item.catKey)) {
+                        boolean wasCollapsed = collapsedCategories.contains(item.catKey);
+                        if (wasCollapsed) {
                             collapsedCategories.remove(item.catKey);
+                            // 展开：在分类标题后插入子项
+                            List<BeanInfo> beans = beansByCategory.get(item.catKey);
+                            if (beans != null) {
+                                int insertPos = idx + 1;
+                                for (int i = 0; i < beans.size(); i++) {
+                                    listModel.add(insertPos + i, new ListItem(beans.get(i), item.catKey));
+                                }
+                            }
+                            // 更新标题箭头
+                            listModel.set(idx, new ListItem(arrow(false) + " " + CATEGORY_LABELS.getOrDefault(item.catKey, item.catKey), item.catKey, false));
                         } else {
                             collapsedCategories.add(item.catKey);
+                            // 折叠：移除分类标题后的子项（直到下一分类标题或列表末尾）
+                            int removePos = idx + 1;
+                            while (removePos < listModel.size()) {
+                                ListItem next = listModel.get(removePos);
+                                if (next.isCategory()) break;
+                                listModel.remove(removePos);
+                            }
+                            // 更新标题箭头
+                            listModel.set(idx, new ListItem(arrow(true) + " " + CATEGORY_LABELS.getOrDefault(item.catKey, item.catKey), item.catKey, true));
                         }
-                        rebuildList();
-                        // restore position near the clicked category
-                        int newIdx = Math.min(idx, listModel.size() - 1);
-                        if (newIdx >= 0) beanList.setSelectedIndex(newIdx);
+                        beanList.setSelectedIndex(idx);
                     }
                 }
             }
         });
 
         FormBuilder formBuilder = FormBuilder.createFormBuilder();
-        formBuilder.addLabeledComponent("Search:", topPanel, 0, false);
+        formBuilder.addLabeledComponent(I18n.get("dialog.search"), topPanel, 0, false);
         formBuilder.addComponentFillVertically(new JBScrollPane(beanList), 0);
         mainPanel.add(formBuilder.getPanel(), BorderLayout.CENTER);
 
@@ -171,16 +192,16 @@ public class BeanSelectionDialog extends DialogWrapper {
             allBeans = getCache().getBeans();
             dataLoaded = true;
             displayBeanList(allBeans);
-            updateStatus(allBeans.size() + " beans");
+            updateStatus(allBeans.size() + " " + I18n.get("dialog.cached"));
             searchField.setText("");
         } else {
-            updateStatus("Scanning beans...");
+            updateStatus(I18n.get("dialog.scanning"));
         }
         scanBeansInBackground();
     }
 
     private void refreshBeansInBackground() {
-        updateStatus("Checking for changes...");
+        updateStatus(I18n.get("status.checking"));
         scanBeansInBackground();
     }
 
@@ -211,17 +232,17 @@ public class BeanSelectionDialog extends DialogWrapper {
                         } else {
                             displayBeanList(allBeans);
                         }
-                        updateStatus(allBeans.size() + " beans");
+                        updateStatus(allBeans.size() + " " + I18n.get("dialog.cached"));
                         if (listModel.getSize() > 0) beanList.setSelectedIndex(0);
                     } else {
-                        updateStatus("No beans found");
+                        updateStatus(I18n.get("dialog.noBeans"));
                     }
                 });
             }
 
             @Override
             public void onThrowable(@NotNull Throwable e) {
-                ApplicationManager.getApplication().invokeLater(() -> updateStatus("Error: " + e.getMessage()));
+                ApplicationManager.getApplication().invokeLater(() -> updateStatus(I18n.get("dialog.error") + " " + e.getMessage()));
             }
         }.queue();
     }
@@ -240,27 +261,21 @@ public class BeanSelectionDialog extends DialogWrapper {
 
     private void displayBeanList(List<BeanInfo> beans) {
         listModel.clear();
-        Map<String, List<BeanInfo>> grouped = groupByCategory(beans);
+        PluginSettings settings = PluginSettings.getInstance();
+        List<BeanInfo> allowed = beans.stream()
+            .filter(b -> settings.isBeanTypeEnabled(b.getBeanType()))
+            .collect(Collectors.toList());
+        beansByCategory = groupByCategory(allowed);
         for (String key : CATEGORY_LABELS.keySet()) {
-            List<BeanInfo> list = grouped.remove(key);
+            List<BeanInfo> list = beansByCategory.get(key);
             if (list != null && !list.isEmpty()) {
-                String label = CATEGORY_LABELS.get(key);
                 boolean collapsed = collapsedCategories.contains(key);
-                listModel.addElement(new ListItem(arrow(collapsed) + " " + label, key, collapsed));
+                listModel.addElement(new ListItem(arrow(collapsed) + " " + CATEGORY_LABELS.get(key), key, collapsed));
                 if (!collapsed) {
                     for (BeanInfo b : list) listModel.addElement(new ListItem(b, key));
                 }
             }
         }
-        for (Map.Entry<String, List<BeanInfo>> e : grouped.entrySet()) {
-            if (e.getValue().isEmpty()) continue;
-            boolean collapsed = collapsedCategories.contains(e.getKey());
-            listModel.addElement(new ListItem(arrow(collapsed) + " " + e.getKey(), e.getKey(), collapsed));
-            if (!collapsed) {
-                for (BeanInfo b : e.getValue()) listModel.addElement(new ListItem(b, e.getKey()));
-            }
-        }
-        if (listModel.getSize() > 1) beanList.setSelectedIndex(1);
     }
 
     private void updateAndFilterBeanList(List<BeanInfo> beans) {
@@ -270,7 +285,9 @@ public class BeanSelectionDialog extends DialogWrapper {
 
         collapsedCategories.clear();
 
+        PluginSettings settings = PluginSettings.getInstance();
         List<BeanInfo> filtered = beans.stream()
+            .filter(b -> settings.isBeanTypeEnabled(b.getBeanType()))
             .filter(b -> b.getSimpleName().toLowerCase().contains(text)
                       || b.getQualifiedName().toLowerCase().contains(text)
                       || b.getBeanType().toLowerCase().contains(text)
@@ -295,6 +312,9 @@ public class BeanSelectionDialog extends DialogWrapper {
     }
 
     private static String arrow(boolean collapsed) { return collapsed ? "▸" : "▾"; }
+    private static String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
 
     private Map<String, List<BeanInfo>> groupByCategory(List<BeanInfo> beans) {
         Map<String, List<BeanInfo>> map = new LinkedHashMap<>();
@@ -317,42 +337,49 @@ public class BeanSelectionDialog extends DialogWrapper {
         public Component getListCellRendererComponent(JList<? extends ListItem> list, ListItem item,
                                                       int index, boolean isSelected, boolean cellHasFocus) {
             if (item.isCategory()) {
-                // item.text = "▸ Controller" or "▾ Controller"，箭头移到右侧
                 String t = item.text;
-                String display;
+                String label;
                 int space = t.indexOf(' ');
                 if (space > 0 && t.length() > space + 1) {
-                    String arrow = t.substring(0, space);       // "▸" or "▾"
-                    String label = t.substring(space + 1);      // "Controller"
-                    display = "  " + label + " " + arrow;
+                    String arrow = t.substring(0, space);
+                    label = t.substring(space + 1);
+                    setText("  " + label + " " + arrow);
                 } else {
-                    display = "  " + t;
+                    setText("  " + t);
                 }
-                setText(display);
                 setFont(CATEGORY_FONT);
                 setForeground(list.getForeground());
                 setBackground(isSelected ? list.getSelectionBackground() : list.getBackground());
                 setEnabled(true);
             } else {
                 BeanInfo b = item.bean;
-                StringBuilder sb = new StringBuilder();
-                sb.append("    ").append(b.getInjectionTypeSimpleName());
+                StringBuilder left = new StringBuilder();
+                left.append(b.getInjectionTypeSimpleName());
                 if (b.requiresQualifier()) {
-                    sb.append("  [@Qualifier(\"").append(b.getQualifierValue()).append("\")]");
+                    left.append(" [@Qualifier(\"").append(b.getQualifierValue()).append("\")]");
                 }
                 if (b.getCustomBeanName() != null && !b.getCustomBeanName().isEmpty()
                     && !b.getCustomBeanName().equals(b.getFieldName())) {
-                    sb.append("  (@Bean(\"").append(b.getCustomBeanName()).append("\"))");
+                    left.append(" (@Bean(\"").append(b.getCustomBeanName()).append("\"))");
                 }
-                setText(sb.toString());
+                String right = b.getQualifiedName();
+                int tableWidth = (list.getWidth() > 0 ? list.getWidth() : 600) - 25;
+                // white-space:nowrap prevents text wrapping when window shrinks
+                String html = "<html><table width=\"" + tableWidth
+                    + "\" cellpadding=\"0\" cellspacing=\"0\" style=\"white-space:nowrap\">"
+                    + "<tr><td align=\"left\">"
+                    + "&nbsp;&nbsp;" + escapeHtml(left.toString()) + "</td>"
+                    + "<td align=\"right\"><font color=\"#ababab\">" + escapeHtml(right) + "</font></td>"
+                    + "</tr></table></html>";
+                setText(html);
 
                 StringBuilder tip = new StringBuilder();
                 tip.append(b.getQualifiedName());
                 if (!b.getSimpleName().equals(b.getInjectionTypeSimpleName())) {
-                    tip.append("\n注入类型: ").append(b.getInjectionTypeQualifiedName());
+                    tip.append("\nInjection type: ").append(b.getInjectionTypeQualifiedName());
                 }
-                tip.append("\n类型: ").append(b.getBeanType());
-                tip.append("\n字段名: ").append(b.getFieldName());
+                tip.append("\nType: ").append(b.getBeanType());
+                tip.append("\nField name: ").append(b.getFieldName());
                 if (b.requiresQualifier()) tip.append("\nQualifier: ").append(b.getQualifierValue());
                 setToolTipText(tip.toString());
 
@@ -399,7 +426,7 @@ public class BeanSelectionDialog extends DialogWrapper {
 
     private JTextField createSearchField() {
         JTextField tf = new JTextField();
-        tf.putClientProperty("JTextField.placeholderText", "Type to search...");
+        tf.putClientProperty("JTextField.placeholderText", I18n.get("dialog.search"));
         tf.addKeyListener(new java.awt.event.KeyAdapter() {
             @Override
             public void keyPressed(java.awt.event.KeyEvent e) {
@@ -421,15 +448,6 @@ public class BeanSelectionDialog extends DialogWrapper {
         updateAndFilterBeanList(allBeans);
     }
 
-    private void rebuildList() {
-        String text = searchField.getText().trim();
-        if (text.isEmpty()) {
-            displayBeanList(allBeans);
-        } else {
-            updateAndFilterBeanList(allBeans);
-        }
-    }
-
     // ---- selection ----
 
     public List<BeanInfo> getSelectedBeans() { return selectedBeans; }
@@ -437,7 +455,7 @@ public class BeanSelectionDialog extends DialogWrapper {
     @Override
     protected void doOKAction() {
         if (!dataLoaded && allBeans == null) {
-            JOptionPane.showMessageDialog(getContentPane(), "Please wait while beans are loading...", "Loading", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(getContentPane(), I18n.get("dialog.waitLoading"), I18n.get("dialog.loading"), JOptionPane.WARNING_MESSAGE);
             return;
         }
         List<ListItem> selectedItems = beanList.getSelectedValuesList();
@@ -449,7 +467,7 @@ public class BeanSelectionDialog extends DialogWrapper {
             this.selectedBeans = beans;
             super.doOKAction();
         } else {
-            JOptionPane.showMessageDialog(getContentPane(), "Please select at least one bean", "No Selection", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(getContentPane(), I18n.get("dialog.noSelection"), I18n.get("dialog.noSelection"), JOptionPane.WARNING_MESSAGE);
         }
     }
 }

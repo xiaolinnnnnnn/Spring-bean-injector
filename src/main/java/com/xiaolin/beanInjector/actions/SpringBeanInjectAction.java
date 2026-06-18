@@ -17,13 +17,15 @@ import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.util.PsiTreeUtil;
+import com.xiaolin.beanInjector.i18n.I18n;
 import com.xiaolin.beanInjector.injector.ConstructorInjector;
 import com.xiaolin.beanInjector.injector.FieldInjector;
 import com.xiaolin.beanInjector.model.BeanInfo;
+import com.xiaolin.beanInjector.settings.PluginSettings;
 import com.xiaolin.beanInjector.ui.BeanSelectionDialog;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 
 public class SpringBeanInjectAction extends AnAction {
@@ -42,30 +44,42 @@ public class SpringBeanInjectAction extends AnAction {
 
         currentClass = getClassAtCaret(psiFile, currentEditor);
         if (currentClass == null) {
-            Messages.showWarningDialog("Please place the cursor in a Java class", "Invalid Location");
+            Messages.showWarningDialog(I18n.get("action.invalidLocation"), I18n.get("action.invalidLocation"));
             return;
         }
 
-        List<String> options = Arrays.asList(
-            "Field Injection (Autowired)",
-            "Field Injection (Resource)",
-            "Constructor Injection (Lombok)",
-            "Constructor Injection (generate)"
-        );
+        PluginSettings settings = PluginSettings.getInstance();
+        // 构建注入方式选项（从设置中过滤）
+        List<String> options = new ArrayList<>();
+        List<InjectionType> types = new ArrayList<>();
+        if (settings.isFieldAutowiredEnabled()) {
+            options.add(I18n.get("popup.fieldAutowired")); types.add(InjectionType.FIELD_AUTOWIRED);
+        }
+        if (settings.isFieldResourceEnabled()) {
+            options.add(I18n.get("popup.fieldResource")); types.add(InjectionType.FIELD_RESOURCE);
+        }
+        if (settings.isConstructorLombokEnabled()) {
+            options.add(I18n.get("popup.constructorLombok")); types.add(InjectionType.CONSTRUCTOR_LOMBOK);
+        }
+        if (settings.isConstructorExplicitEnabled()) {
+            options.add(I18n.get("popup.constructorExplicit")); types.add(InjectionType.CONSTRUCTOR_EXPLICIT);
+        }
+        // safety net: 全部禁用时使用默认全选
+        if (options.isEmpty()) {
+            options.add(I18n.get("popup.fieldAutowired")); types.add(InjectionType.FIELD_AUTOWIRED);
+            options.add(I18n.get("popup.fieldResource")); types.add(InjectionType.FIELD_RESOURCE);
+            options.add(I18n.get("popup.constructorLombok")); types.add(InjectionType.CONSTRUCTOR_LOMBOK);
+            options.add(I18n.get("popup.constructorExplicit")); types.add(InjectionType.CONSTRUCTOR_EXPLICIT);
+        }
 
         JBPopupFactory.getInstance()
-            .createListPopup(new BaseListPopupStep<>("Select Injection Type", options) {
+            .createListPopup(new BaseListPopupStep<>(I18n.get("popup.selectType"), options) {
                 @Override
                 public PopupStep<?> onChosen(String selectedValue, boolean finalChoice) {
                     return doFinalStep(() -> {
-                        if ("Field Injection (Autowired)".equals(selectedValue)) {
-                            showBeanSelectionDialog(InjectionType.FIELD_AUTOWIRED);
-                        } else if ("Field Injection (Resource)".equals(selectedValue)) {
-                            showBeanSelectionDialog(InjectionType.FIELD_RESOURCE);
-                        } else if ("Constructor Injection (Lombok)".equals(selectedValue)) {
-                            showBeanSelectionDialog(InjectionType.CONSTRUCTOR_LOMBOK);
-                        } else if ("Constructor Injection (generate)".equals(selectedValue)) {
-                            showBeanSelectionDialog(InjectionType.CONSTRUCTOR_EXPLICIT);
+                        int idx = options.indexOf(selectedValue);
+                        if (idx >= 0 && idx < types.size()) {
+                            showBeanSelectionDialog(types.get(idx));
                         }
                     });
                 }
@@ -78,6 +92,8 @@ public class SpringBeanInjectAction extends AnAction {
         Project project = e.getProject();
         PsiFile psiFile = e.getData(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE);
         Editor editor = e.getData(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR);
+
+        e.getPresentation().setText(I18n.get("action.menuText", "Injecting a Bean in Spring"));
 
         if (project == null || psiFile == null) {
             e.getPresentation().setEnabledAndVisible(false);
