@@ -1,26 +1,20 @@
 package com.xiaolin.beanInjector.injector;
 
 import com.intellij.openapi.command.WriteCommandAction;
-import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
+import com.intellij.psi.JavaPsiFacade;
+import com.intellij.psi.PsiAnnotation;
 import com.intellij.psi.PsiClass;
-import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiElement;
-import com.intellij.psi.PsiFile;
-import com.intellij.psi.PsiJavaFile;
+import com.intellij.psi.PsiElementFactory;
+import com.intellij.psi.PsiField;
+import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiModifierList;
-import com.intellij.psi.JavaTokenType;
 import com.intellij.psi.codeStyle.CodeStyleManager;
 import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.util.PsiUtil;
 
-/**
- * 构造器注入器 - 支持 Lombok @RequiredArgsConstructor 和显式构造函数两种方式
- *
- * <p>Lombok 方式：生成 private final 字段 + 类级 @RequiredArgsConstructor</p>
- * <p>显式方式：生成 private final 字段 + 显式 public 构造函数，Spring 4.3+ 单构造函数自动识别无需 @Autowired</p>
- */
 public class ConstructorInjector {
 
     private static final String REQUIRED_ARGS_CONSTRUCTOR = "lombok.RequiredArgsConstructor";
@@ -32,10 +26,12 @@ public class ConstructorInjector {
             String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getInjectionTypeQualifiedName());
             if (fieldName == null) return;
 
-            Document document = editor.getDocument();
-            insertFinalField(editor, psiClass, beanInfo, fieldName);
-            addRequiredArgsConstructorAnnotation(psiClass, document);
-            PsiDocumentManager.getInstance(project).commitDocument(document);
+            PsiElementFactory factory = JavaPsiFacade.getElementFactory(project);
+            PsiField field = createFinalField(factory, psiClass, beanInfo, fieldName);
+            if (field == null) return;
+
+            PsiUtil.insertAtCursor(psiClass, field, editor);
+            addRequiredArgsConstructor(psiClass, factory);
 
             PsiUtil.addImportIfNecessary(psiClass, beanInfo.getInjectionTypeQualifiedName(), project);
             PsiUtil.addImportIfNecessary(psiClass, REQUIRED_ARGS_CONSTRUCTOR, project);
@@ -43,70 +39,155 @@ public class ConstructorInjector {
                 PsiUtil.addImportIfNecessary(psiClass, QUALIFIER_ANNOTATION, project);
             }
             CodeStyleManager.getInstance(project).reformat(psiClass);
+            PsiField refreshed = psiClass.findFieldByName(fieldName, false);
+            if (refreshed != null) {
+                editor.getCaretModel().moveToOffset(refreshed.getTextRange().getEndOffset());
+            }
         });
     }
 
-    /** 显式构造函数注入（Spring 4.3+ 单构造函数无需 @Autowired） */
+    /**
+     * 显式构造函数注入：
+     * - 若字段不存在 → 插入字段 + 将参数合并到已有构造函数（或新建）
+     * - 若字段已存在且同类型 → 跳过（由 resolveUniqueFieldName 返回 null 控制）
+     */
     public static void injectExplicitConstructor(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
         WriteCommandAction.runWriteCommandAction(project, () -> {
             String fieldName = PsiUtil.resolveUniqueFieldName(psiClass, beanInfo.getFieldName(), beanInfo.getInjectionTypeQualifiedName());
             if (fieldName == null) return;
 
-            Document document = editor.getDocument();
-            insertFinalField(editor, psiClass, beanInfo, fieldName);
-            insertExplicitConstructor(psiClass, beanInfo, fieldName, document);
-            PsiDocumentManager.getInstance(project).commitDocument(document);
+            PsiElementFactory factory = JavaPsiFacade.getElementFactory(project);
+
+            // 插入 final 字段
+            PsiField field = createFinalField(factory, psiClass, beanInfo, fieldName);
+            if (field == null) return;
+            PsiUtil.insertAtCursor(psiClass, field, editor);
+
+            // 查找已有构造函数
+            PsiMethod existingCtor = findExistingConstructor(psiClass);
+            if (existingCtor != null) {
+                // 合并到已有构造函数：添加参数 + 赋值语句
+                mergeIntoConstructor(factory, existingCtor, beanInfo, fieldName);
+            } else {
+                // 新建构造函数，紧跟字段下方
+                PsiMethod ctor = createConstructor(factory, psiClass, beanInfo, fieldName);
+                if (ctor != null) {
+                    PsiElement next = field.getNextSibling();
+                    if (next != null) psiClass.addBefore(ctor, next);
+                    else psiClass.add(ctor);
+                }
+            }
 
             PsiUtil.addImportIfNecessary(psiClass, beanInfo.getInjectionTypeQualifiedName(), project);
             CodeStyleManager.getInstance(project).reformat(psiClass);
+            PsiField refreshed = psiClass.findFieldByName(fieldName, false);
+            if (refreshed != null) {
+                editor.getCaretModel().moveToOffset(refreshed.getTextRange().getEndOffset());
+            }
         });
     }
 
-    private static void insertFinalField(Editor editor, PsiClass psiClass, BeanInfo beanInfo, String fieldName) {
-        Document document = editor.getDocument();
-        int caretLine = editor.getCaretModel().getLogicalPosition().line;
-        int classStartOffset = psiClass.getTextRange().getStartOffset();
-        int classEndOffset = psiClass.getTextRange().getEndOffset();
-        int insertOffset = PsiUtil.calculateInsertOffset(document, caretLine, classStartOffset, classEndOffset);
-        String indent = PsiUtil.getLineIndent(document, insertOffset);
+    // ======================== 构造函数合并 ========================
 
-        StringBuilder fieldText = new StringBuilder();
-        if (beanInfo.requiresQualifier()) {
-            fieldText.append(indent).append("@Qualifier(\"").append(beanInfo.getQualifierValue()).append("\")\n");
+    /** 找到类中已存在的非默认构造函数（或任意 public 构造函数） */
+    private static PsiMethod findExistingConstructor(PsiClass psiClass) {
+        for (PsiMethod method : psiClass.getMethods()) {
+            if (method.isConstructor() && !isDefaultOrEmptyConstructor(method)) {
+                return method;
+            }
         }
-        fieldText.append(indent).append("private final ").append(beanInfo.getInjectionTypeSimpleName())
-                 .append(" ").append(fieldName).append(";\n");
-        document.insertString(insertOffset, fieldText.toString());
-    }
-
-    private static void insertExplicitConstructor(PsiClass psiClass, BeanInfo beanInfo, String fieldName, Document document) {
-        int classEndOffset = psiClass.getTextRange().getEndOffset();
-        String indent = PsiUtil.getLineIndent(document, psiClass.getTextRange().getStartOffset());
-        String className = psiClass.getName();
-
-        StringBuilder ctorText = new StringBuilder();
-        ctorText.append("\n");
-        ctorText.append(indent).append("public ").append(className).append("(")
-                .append(beanInfo.getInjectionTypeSimpleName()).append(" ").append(fieldName).append(") {\n");
-        ctorText.append(indent).append("    this.").append(fieldName).append(" = ").append(fieldName).append(";\n");
-        ctorText.append(indent).append("}\n");
-
-        document.insertString(classEndOffset, ctorText.toString());
-    }
-
-    private static void addRequiredArgsConstructorAnnotation(PsiClass psiClass, Document document) {
-        PsiModifierList modifierList = psiClass.getModifierList();
-        if (modifierList == null || modifierList.findAnnotation(REQUIRED_ARGS_CONSTRUCTOR) != null) return;
-
-        PsiElement publicKeyword = findPublicKeyword(modifierList);
-        int insertOffset = (publicKeyword != null) ? publicKeyword.getTextOffset() : psiClass.getTextRange().getStartOffset();
-        document.insertString(insertOffset, "@RequiredArgsConstructor\n");
-    }
-
-    private static PsiElement findPublicKeyword(PsiModifierList modifierList) {
-        for (PsiElement child : modifierList.getChildren()) {
-            if (child.getNode().getElementType() == JavaTokenType.PUBLIC_KEYWORD) return child;
+        // 如果只有无参构造，也返回它
+        for (PsiMethod method : psiClass.getConstructors()) {
+            return method; // 返回第一个构造函数
         }
         return null;
     }
+
+    /** 判断是否是无参且方法体为空（或仅有 super() 调用）的默认构造函数 */
+    private static boolean isDefaultOrEmptyConstructor(PsiMethod ctor) {
+        if (ctor.getParameterList().getParametersCount() > 0) return false;
+        PsiElement body = ctor.getBody();
+        if (body == null) return true;
+        String text = body.getText().trim();
+        return text.equals("{}") || text.equals("{ }") || text.equals("{super();}");
+    }
+
+    /**
+     * 将新依赖参数合并到已有构造函数中
+     */
+    private static void mergeIntoConstructor(PsiElementFactory factory, PsiMethod ctor,
+                                             BeanInfo beanInfo, String fieldName) {
+        // 在参数列表末尾添加新参数（含 @Qualifier 如果需要）
+        String qualifier = beanInfo.requiresQualifier()
+            ? "@Qualifier(\"" + beanInfo.getQualifierValue() + "\") " : "";
+        String paramText = qualifier + beanInfo.getInjectionTypeSimpleName() + " " + fieldName;
+        try {
+            ctor.getParameterList().add(factory.createParameterFromText(paramText, ctor));
+        } catch (Exception ignored) {
+        }
+
+        // 在构造函数体末尾添加赋值语句
+        PsiElement body = ctor.getBody();
+        if (body != null) {
+            String stmtText = "this." + fieldName + " = " + fieldName + ";";
+            try {
+                body.add(factory.createStatementFromText(stmtText, ctor));
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    // ======================== PSI 创建 ========================
+
+    private static PsiField createFinalField(PsiElementFactory factory, PsiClass context,
+                                             BeanInfo beanInfo, String fieldName) {
+        StringBuilder text = new StringBuilder();
+        if (beanInfo.requiresQualifier()) {
+            text.append("@Qualifier(\"").append(beanInfo.getQualifierValue()).append("\") ");
+        }
+        text.append("private final ").append(beanInfo.getInjectionTypeSimpleName())
+            .append(" ").append(fieldName).append(";");
+        try {
+            return factory.createFieldFromText(text.toString(), context);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static PsiMethod createConstructor(PsiElementFactory factory, PsiClass context,
+                                               BeanInfo beanInfo, String fieldName) {
+        String className = context.getName();
+        if (className == null) return null;
+        String typeName = beanInfo.getInjectionTypeSimpleName();
+        String qualifier = beanInfo.requiresQualifier()
+            ? "@Qualifier(\"" + beanInfo.getQualifierValue() + "\") " : "";
+        String text = "public " + className + "(" + qualifier + typeName + " " + fieldName + ") {\n"
+                    + "    this." + fieldName + " = " + fieldName + ";\n"
+                    + "}";
+        try {
+            return factory.createMethodFromText(text, context);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 在类上添加 @RequiredArgsConstructor 注解（短名，独占一行）
+     */
+    private static void addRequiredArgsConstructor(PsiClass psiClass, PsiElementFactory factory) {
+        PsiModifierList ml = psiClass.getModifierList();
+        if (ml == null || ml.findAnnotation(REQUIRED_ARGS_CONSTRUCTOR) != null) return;
+        try {
+            PsiAnnotation annotation = factory.createAnnotationFromText(
+                "@RequiredArgsConstructor", psiClass);
+            PsiElement first = ml.getFirstChild();
+            if (first != null) {
+                ml.addBefore(annotation, first);
+            } else {
+                ml.add(annotation);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
 }

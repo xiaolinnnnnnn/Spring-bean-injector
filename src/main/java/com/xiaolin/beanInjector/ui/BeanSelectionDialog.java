@@ -65,11 +65,6 @@ public class BeanSelectionDialog extends DialogWrapper {
     private final AtomicBoolean listenerRegistered = new AtomicBoolean(false);
     
     /**
-     * 标记缓存是否需要刷新
-     */
-    private volatile boolean cacheDirty = false;
-    
-    /**
      * 缓存数据类 - 持有 Bean 列表和时间戳
      */
     private static class CachedBeanData {
@@ -109,7 +104,7 @@ public class BeanSelectionDialog extends DialogWrapper {
         JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
         mainPanel.setPreferredSize(new Dimension(650, 450));
         
-        // 先创建空的列表模型和 UI（保证对话框立即显示）
+        // 先创建空列表模型和 UI（保证对话框立即显示）
         listModel = new DefaultListModel<>();
         
         // 创建顶部面板（搜索框 + 状态栏）
@@ -198,23 +193,16 @@ public class BeanSelectionDialog extends DialogWrapper {
                 ApplicationManager.getApplication().runReadAction(() -> {
                     newBeans = SpringBeanScanner.scanAllBeans(project);
                     hasChanges = checkForChanges(newBeans);
-                    if (hasChanges) {
-                        getCache().setBeans(newBeans);
-                        cacheDirty = false;
-                    }
+                    if (hasChanges) getCache().setBeans(newBeans);
                 });
             }
-            
+
             @Override
             public void onSuccess() {
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (newBeans != null) {
-                        // 检查是否有变化（相对于旧缓存）
-                        boolean hasChanges = checkForChanges(newBeans);
-                        
-                        // 更新缓存
                         getCache().setBeans(newBeans);
-                        cacheDirty = false;
+                        
                         
                         // 更新当前显示的列表
                         allBeans = newBeans;
@@ -381,7 +369,7 @@ public class BeanSelectionDialog extends DialogWrapper {
         
         // 如果有相关变化，标记缓存为 dirty，下次打开对话框时会刷新
         if (hasRelevantChanges) {
-            cacheDirty = true;
+            
             
             // 如果对话框正在显示且数据已加载，立即刷新
             if (isVisible() && dataLoaded) {
@@ -439,12 +427,6 @@ public class BeanSelectionDialog extends DialogWrapper {
             return;
         }
         updateAndFilterBeanList(allBeans);
-    }
-    
-    @Override
-    protected void dispose() {
-        // 对话框关闭时清理资源
-        super.dispose();
     }
     
     public List<BeanInfo> getSelectedBeans() {

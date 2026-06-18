@@ -5,11 +5,11 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.ui.popup.PopupStep;
 import com.intellij.openapi.ui.popup.util.BaseListPopupStep;
+import com.intellij.openapi.util.Key;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
@@ -47,8 +47,8 @@ public class SpringBeanInjectAction extends AnAction {
         }
 
         List<String> options = Arrays.asList(
-            "Field Injection (@Autowired)",
-            "Field Injection (@Resource)",
+            "Field Injection (Autowired)",
+            "Field Injection (Resource)",
             "Constructor Injection (Lombok)",
             "Constructor Injection (generate)"
         );
@@ -58,9 +58,9 @@ public class SpringBeanInjectAction extends AnAction {
                 @Override
                 public PopupStep<?> onChosen(String selectedValue, boolean finalChoice) {
                     return doFinalStep(() -> {
-                        if ("Field Injection (@Autowired)".equals(selectedValue)) {
+                        if ("Field Injection (Autowired)".equals(selectedValue)) {
                             showBeanSelectionDialog(InjectionType.FIELD_AUTOWIRED);
-                        } else if ("Field Injection (@Resource)".equals(selectedValue)) {
+                        } else if ("Field Injection (Resource)".equals(selectedValue)) {
                             showBeanSelectionDialog(InjectionType.FIELD_RESOURCE);
                         } else if ("Constructor Injection (Lombok)".equals(selectedValue)) {
                             showBeanSelectionDialog(InjectionType.CONSTRUCTOR_LOMBOK);
@@ -110,11 +110,16 @@ public class SpringBeanInjectAction extends AnAction {
         e.getPresentation().setVisible(true);
     }
 
+    private static final Key<Boolean> SPRING_DETECTED_KEY = Key.create("SpringBeanInjector.hasSpring");
+
     private boolean hasSpringDependency(Project project) {
-        // 查找 Spring @Component 注解类是否存在（轻量级探测）
+        Boolean cached = project.getUserData(SPRING_DETECTED_KEY);
+        if (cached != null) return cached;
         PsiClass componentClass = JavaPsiFacade.getInstance(project)
             .findClass("org.springframework.stereotype.Component", GlobalSearchScope.allScope(project));
-        return componentClass != null;
+        boolean result = componentClass != null;
+        project.putUserData(SPRING_DETECTED_KEY, result);
+        return result;
     }
 
     @Override

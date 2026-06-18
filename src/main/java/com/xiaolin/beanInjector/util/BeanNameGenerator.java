@@ -72,8 +72,6 @@ public final class BeanNameGenerator {
      * 将非法字符替换为下划线后返回；如果替换后仍不合法则退回类名策略。
      */
     private static String validateAndSanitize(String name, String fallbackClassName) {
-        if (name == null || name.isEmpty()) return generateFieldName(fallbackClassName);
-
         // 快速路径：已经是合法的 Java 标识符
         if (Character.isJavaIdentifierStart(name.charAt(0))) {
             boolean valid = true;
