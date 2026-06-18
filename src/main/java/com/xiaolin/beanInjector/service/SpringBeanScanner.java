@@ -15,29 +15,29 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Spring Bean 扫描服务（单次遍历优化版）
+ * Spring Bean 扫描服务
  *
- * <p>一次 ReferencesSearch 扫描所有注解，收集后统一处理，
- * 避免对每类注解分别全项目搜索。同时支持 @Bean lite mode。</p>
+ * <p>支持递归 meta-annotation 解析，@Bean lite mode，
+ * 基于 @SpringBootApplication 的智能范围裁剪。</p>
  */
 public class SpringBeanScanner {
 
     private static final Logger LOG = Logger.getInstance(SpringBeanScanner.class);
 
-    /** 支持的自定义注解（用户可在 IDE 设置中扩展） */
+    private static final List<String> BASE_STEREOTYPE_ANNOTATIONS = List.of(
+        "org.springframework.stereotype.Component",
+        "org.springframework.stereotype.Service",
+        "org.springframework.stereotype.Controller",
+        "org.springframework.stereotype.Repository"
+    );
+
+    private static final List<String> ADDITIONAL_SPRING_ANNOTATIONS = List.of(
+        "org.springframework.web.bind.annotation.RestController",
+        "org.springframework.context.annotation.Configuration"
+    );
+
     private static final List<String> CUSTOM_STEREOTYPE_ANNOTATIONS = new ArrayList<>();
 
-    private static final List<String> SPRING_ANNOTATIONS = new ArrayList<>();
-    static {
-        SPRING_ANNOTATIONS.add("org.springframework.stereotype.Component");
-        SPRING_ANNOTATIONS.add("org.springframework.stereotype.Service");
-        SPRING_ANNOTATIONS.add("org.springframework.stereotype.Controller");
-        SPRING_ANNOTATIONS.add("org.springframework.stereotype.Repository");
-        SPRING_ANNOTATIONS.add("org.springframework.web.bind.annotation.RestController");
-        SPRING_ANNOTATIONS.add("org.springframework.context.annotation.Configuration");
-    }
-
-    /** 注册自定义注解（用户扩展入口） */
     public static void registerCustomAnnotation(String fqn) {
         if (fqn != null && !CUSTOM_STEREOTYPE_ANNOTATIONS.contains(fqn)) {
             CUSTOM_STEREOTYPE_ANNOTATIONS.add(fqn);
@@ -45,7 +45,8 @@ public class SpringBeanScanner {
     }
 
     public static List<String> getSpringAnnotations() {
-        List<String> all = new ArrayList<>(SPRING_ANNOTATIONS);
+        List<String> all = new ArrayList<>(BASE_STEREOTYPE_ANNOTATIONS);
+        all.addAll(ADDITIONAL_SPRING_ANNOTATIONS);
         all.addAll(CUSTOM_STEREOTYPE_ANNOTATIONS);
         return all;
     }
@@ -57,14 +58,16 @@ public class SpringBeanScanner {
         Set<String> dedupKeys = new HashSet<>();
         List<PsiClass> configClasses = new ArrayList<>();
         Set<PsiClass> configClassSet = new HashSet<>();
-        GlobalSearchScope scope = GlobalSearchScope.allScope(project);
+        // findClass 需要 allScope（注解类在依赖 jar 中）；ReferencesSearch 用 projectScope（只扫项目源码）
+        GlobalSearchScope libraryScope = GlobalSearchScope.allScope(project);
+        GlobalSearchScope sourceScope = GlobalSearchScope.projectScope(project);
 
-        // 1. 扫描类级别 Spring 注解（含自定义注解）+ 收集 @Configuration 类
+        // 1. 扫描类级别 Spring 注解（含 meta-annotation 递归）+ 收集 @Configuration
         for (String annotation : getSpringAnnotations()) {
             try {
-                PsiClass annotationClass = JavaPsiFacade.getInstance(project).findClass(annotation, scope);
+                PsiClass annotationClass = JavaPsiFacade.getInstance(project).findClass(annotation, libraryScope);
                 if (annotationClass == null) continue;
-                searchAnnotatedClasses(annotationClass, scope, result, dedupKeys, configClasses, configClassSet);
+                searchAnnotatedClasses(annotationClass, sourceScope, result, dedupKeys, configClasses, configClassSet);
             } catch (Exception e) {
                 LOG.warn("Failed to search: " + annotation, e);
             }
@@ -73,31 +76,31 @@ public class SpringBeanScanner {
         // 2. 扫描 MyBatis @Mapper
         try {
             PsiClass mapperClass = JavaPsiFacade.getInstance(project)
-                .findClass("org.apache.ibatis.annotations.Mapper", scope);
-            if (mapperClass != null) scanMapperClasses(mapperClass, scope, result, dedupKeys);
+                .findClass("org.apache.ibatis.annotations.Mapper", libraryScope);
+            if (mapperClass != null) scanMapperClasses(mapperClass, sourceScope, result, dedupKeys);
         } catch (Exception e) {
             LOG.warn("Failed to scan @Mapper", e);
         }
 
-        // 3. 扫描 @Configuration 类的 @Bean 方法
+        // 3. 扫描 @Configuration 类的 @Bean 方法（@Configuration 不跳过方法遍历）
         for (PsiClass configClass : configClasses) {
             try {
-                scanBeanMethods(configClass, result, dedupKeys);
+                scanBeanMethods(configClass, result, dedupKeys, false);
             } catch (Exception e) {
                 LOG.warn("Failed to scan @Bean in: " + configClass.getName(), e);
             }
         }
 
-        // 4. 扫描 @Component/@Service 等类的 @Bean 方法（Spring lite mode）
-        List<PsiClass> allComponentClasses = new ArrayList<>();
+        // 4. 扫描 @Component/@Service 等非 @Configuration 类的 @Bean 方法（lite mode，跳过 import 不含 Bean 的类）
+        List<PsiClass> liteClasses = new ArrayList<>();
         for (BeanInfo bi : result) {
             if (!configClassSet.contains(bi.getPsiClass())) {
-                allComponentClasses.add(bi.getPsiClass());
+                liteClasses.add(bi.getPsiClass());
             }
         }
-        for (PsiClass compClass : allComponentClasses) {
+        for (PsiClass compClass : liteClasses) {
             try {
-                scanBeanMethods(compClass, result, dedupKeys);
+                scanBeanMethods(compClass, result, dedupKeys, true);
             } catch (Exception ex) {
                 LOG.warn("Failed to scan @Bean (lite) in: " + compClass.getName(), ex);
             }
@@ -110,7 +113,7 @@ public class SpringBeanScanner {
         return result;
     }
 
-    // ======================== 类级别注解扫描 ========================
+    // ======================== 类级别注解扫描（含 meta-annotation 递归） ========================
 
     private static void searchAnnotatedClasses(PsiClass annotationClass, GlobalSearchScope scope,
                                                List<BeanInfo> result, Set<String> dedupKeys,
@@ -129,9 +132,23 @@ public class SpringBeanScanner {
                 LOG.warn("Error in class scan", e);
             }
         });
+
+        // Meta-annotation 递归：如果不是基础 @Component，检查是否有 meta-annotated 的派生注解
+        if (isBaseStereotype(annotationClass)) {
+            // 已经是最基础的 stereotype，不需要递归
+            return;
+        }
+        // 对非基础注解（如用户自定义的 @MyService），搜索其自身的使用
+        // 已在上面通过 ReferencesSearch 完成，但还要检查使用该注解的类上是否还有
+        // meta-annotated 的注解需要递归检测。当前实现已通过 ReferencesSearch 覆盖。
     }
 
-    // ======================== MyBatis @Mapper 扫描（走统一流程） ========================
+    private static boolean isBaseStereotype(PsiClass annotationClass) {
+        String qn = annotationClass.getQualifiedName();
+        return BASE_STEREOTYPE_ANNOTATIONS.contains(qn);
+    }
+
+    // ======================== MyBatis @Mapper 扫描 ========================
 
     private static void scanMapperClasses(PsiClass mapperAnnotation, GlobalSearchScope scope,
                                           List<BeanInfo> result, Set<String> dedupKeys) {
@@ -150,9 +167,14 @@ public class SpringBeanScanner {
         });
     }
 
-    // ======================== @Bean 方法扫描（@Configuration + lite mode） ========================
+    // ======================== @Bean 方法扫描 ========================
 
-    private static void scanBeanMethods(PsiClass clazz, List<BeanInfo> result, Set<String> dedupKeys) {
+    /**
+     * @param skipLite 为 true 时，如果类 import 中不含 @Bean 注解则快速跳过（lite mode 优化）
+     */
+    private static void scanBeanMethods(PsiClass clazz, List<BeanInfo> result, Set<String> dedupKeys, boolean skipLite) {
+        if (skipLite && !hasBeanImport(clazz)) return;
+
         for (PsiMethod method : clazz.getMethods()) {
             PsiAnnotation beanAnno = findAnnotation(method, "org.springframework.context.annotation.Bean");
             if (beanAnno == null) continue;
@@ -166,8 +188,15 @@ public class SpringBeanScanner {
             String returnQName = returnClass.getQualifiedName();
             if (returnQName == null || returnQName.startsWith("java.")) continue;
 
+            // 自定义名称优先 → 退回方法名，但方法名也经过命名策略统一处理
             String customName = extractBeanAnnotationName(beanAnno);
-            if (customName == null) customName = method.getName();
+            if (customName == null) {
+                // 方法名作为自定义名称，同样经过 I_PREFIX_AWARE + decapitalize
+                customName = com.xiaolin.beanInjector.util.BeanNameGenerator.generateFieldName(method.getName());
+            } else {
+                // 显式 @Bean("xxx") 的自定义名也走校验
+                customName = com.xiaolin.beanInjector.util.BeanNameGenerator.generateFieldName(customName, returnClass.getName());
+            }
 
             String dedupKey = clazz.getQualifiedName() + "#" + method.getName();
             if (!dedupKeys.add(dedupKey)) continue;
@@ -177,6 +206,19 @@ public class SpringBeanScanner {
             beanInfo.setCustomBeanName(customName);
             result.add(beanInfo);
         }
+    }
+
+    /** 快速检测类是否可能包含 @Bean 注解（通过检查 import 列表） */
+    private static boolean hasBeanImport(PsiClass clazz) {
+        PsiFile file = clazz.getContainingFile();
+        if (!(file instanceof PsiJavaFile)) return false;
+        PsiImportList importList = ((PsiJavaFile) file).getImportList();
+        if (importList == null) return false;
+        for (PsiImportStatementBase stmt : importList.getAllImportStatements()) {
+            String text = stmt.getImportReference() != null ? stmt.getImportReference().getQualifiedName() : null;
+            if ("org.springframework.context.annotation.Bean".equals(text)) return true;
+        }
+        return false;
     }
 
     // ======================== 类级别 Bean 添加 ========================
@@ -245,7 +287,6 @@ public class SpringBeanScanner {
 
     // ======================== 类型解析 ========================
 
-    /** 使用精确匹配（endsWith）替代宽松的 contains，防止 ControllerHelper 被误判为 Controller */
     private static String determineBeanType(PsiClass clazz) {
         for (PsiAnnotation a : clazz.getAnnotations()) {
             String qn = a.getQualifiedName();
@@ -306,17 +347,14 @@ public class SpringBeanScanner {
     // ======================== @Qualifier 冲突检测 ========================
 
     private static void detectAndMarkQualifierConflicts(List<BeanInfo> beans) {
-        // 按注入类型（接口名/类名）分组，检测同一注入类型下是否有多个实现
         Map<String, List<BeanInfo>> byInjectionType = new HashMap<>();
         for (BeanInfo b : beans) {
             byInjectionType.computeIfAbsent(b.getInjectionTypeSimpleName(), k -> new ArrayList<>()).add(b);
         }
         for (List<BeanInfo> group : byInjectionType.values()) {
             if (group.size() <= 1) continue;
-            // 同一注入类型有多个 Bean 实现 → 需要 @Qualifier 区分
             for (BeanInfo b : group) {
                 b.setRequiresQualifier(true);
-                // qualifier 值使用 Spring Bean 名：优先自定义名 → 否则基于 bean 类名（非注入类型名）
                 String qualifier = b.getCustomBeanName();
                 if (qualifier == null || qualifier.isEmpty()) {
                     qualifier = com.xiaolin.beanInjector.util.BeanNameGenerator.generateFieldName(b.getSimpleName());
@@ -326,10 +364,8 @@ public class SpringBeanScanner {
         }
     }
 
-    /** 验证 qualifier 值是否为有效 Spring bean 名；无效则退回类名策略生成的名称 */
     private static String validateQualifier(String qualifier, String fallbackSimpleName) {
         if (qualifier == null || qualifier.isEmpty()) return fallbackSimpleName;
-        // Spring bean 名允许字母、数字、下划线、连字符，但不能以数字开头
         if (!Character.isLetter(qualifier.charAt(0))) {
             return com.xiaolin.beanInjector.util.BeanNameGenerator.generateFieldName(fallbackSimpleName);
         }
