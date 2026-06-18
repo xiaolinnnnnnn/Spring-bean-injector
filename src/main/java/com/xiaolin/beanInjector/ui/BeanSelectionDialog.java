@@ -19,177 +19,179 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
- * Bean 选择对话框（优化版本 - 带缓存和智能刷新）
- * 
- * 特性：
- * 1. 应用级缓存 - 首次加载后缓存 Bean 列表，避免重复扫描
- * 2. VFS 监听器 - 监听文件变化自动检测 Bean 增删改
- * 3. 智能刷新 - 仅在检测到变化时更新 UI
- * 4. 后台异步更新 - 不阻塞 UI 线程
- * 5. 实时搜索过滤 - 快速响应搜索输入
- * 
- * 使用 IntelliJ 官方的消息总线和 BulkFileListener 实现文件变化监听
+ * Bean 选择对话框 — 分类分组展示，简洁条目信息。
  */
 public class BeanSelectionDialog extends DialogWrapper {
-    
-    private DefaultListModel<BeanInfo> listModel;
-    private JBList<BeanInfo> beanList;
+
+    private DefaultListModel<ListItem> listModel;
+    private JBList<ListItem> beanList;
     private JTextField searchField;
     private List<BeanInfo> allBeans;
     private List<BeanInfo> selectedBeans;
     private final Project project;
     private volatile boolean dataLoaded = false;
     private JLabel statusLabel;
-    
-    /** 项目级缓存 Key，项目关闭时自动释放，避免静态持有 PsiClass 导致内存泄漏 */
+    private final AtomicBoolean listenerRegistered = new AtomicBoolean(false);
+
     private static final com.intellij.openapi.util.Key<CachedBeanData> CACHE_KEY =
         com.intellij.openapi.util.Key.create("SpringBeanInjector.cache");
 
-    private CachedBeanData getCache() {
-        CachedBeanData data = project.getUserData(CACHE_KEY);
-        if (data == null) {
-            data = new CachedBeanData();
-            project.putUserData(CACHE_KEY, data);
-        }
-        return data;
+    /** 分类顺序及显示名称：类别的 beanType → 界面显示名 */
+    private static final Map<String, String> CATEGORY_LABELS = new LinkedHashMap<>();
+    static {
+        CATEGORY_LABELS.put("Component",      "Component");
+        CATEGORY_LABELS.put("Controller",     "Controller");
+        CATEGORY_LABELS.put("Service",        "Service");
+        CATEGORY_LABELS.put("Repository",     "Repository");
+        CATEGORY_LABELS.put("Mapper",         "Mapper");
+        CATEGORY_LABELS.put("@Bean",          "Third-party Bean");
+        CATEGORY_LABELS.put("Configuration",  "Configuration");
     }
-    
-    /**
-     * 标记当前对话框是否已经注册了文件变化监听器
-     */
-    private final AtomicBoolean listenerRegistered = new AtomicBoolean(false);
-    
-    /**
-     * 缓存数据类 - 持有 Bean 列表和时间戳
-     */
+
+    /** 折叠状态：记录当前折叠的分类名 */
+    private final Set<String> collapsedCategories = new HashSet<>();
+
+    // ---- list item wrapper ----
+
+    private static class ListItem {
+        final String text;        // 显示文本
+        final String catKey;     // 分类 raw key（用于折叠状态匹配）
+        final BeanInfo bean;
+        final boolean collapsed;
+
+        ListItem(String text, String catKey, boolean collapsed) {
+            this.text = text; this.catKey = catKey; this.bean = null; this.collapsed = collapsed;
+        }
+        ListItem(BeanInfo bean, String catKey) {
+            this.bean = bean; this.catKey = catKey; this.text = null; this.collapsed = false;
+        }
+        boolean isCategory() { return bean == null; }
+    }
+
+    // ---- cache ----
+
     private static class CachedBeanData {
         private volatile List<BeanInfo> beans;
         private volatile long lastScanTime;
         private final Object lock = new Object();
-        
-        public List<BeanInfo> getBeans() {
-            return beans;
-        }
-        
+
+        public List<BeanInfo> getBeans() { return beans; }
         public void setBeans(List<BeanInfo> newBeans) {
-            synchronized (lock) {
-                this.beans = newBeans;
-                this.lastScanTime = System.currentTimeMillis();
-            }
+            synchronized (lock) { this.beans = newBeans; this.lastScanTime = System.currentTimeMillis(); }
         }
-        
-        public boolean hasCache() {
-            return beans != null && !beans.isEmpty();
-        }
-        
-        public long getLastScanTime() {
-            return lastScanTime;
-        }
+        public boolean hasCache() { return beans != null && !beans.isEmpty(); }
     }
+
+    private CachedBeanData getCache() {
+        CachedBeanData data = project.getUserData(CACHE_KEY);
+        if (data == null) { data = new CachedBeanData(); project.putUserData(CACHE_KEY, data); }
+        return data;
+    }
+
+    // ---- constructor ----
 
     public BeanSelectionDialog(Project project) {
         super(project, true);
         this.project = project;
-        setTitle("Select Bean to Inject");
+        setTitle("Select a bean to inject");
         init();
     }
-    
+
+    // ---- UI ----
+
     @Override
     protected JComponent createCenterPanel() {
         JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
         mainPanel.setPreferredSize(new Dimension(650, 450));
-        
-        // 先创建空列表模型和 UI（保证对话框立即显示）
         listModel = new DefaultListModel<>();
-        
-        // 创建顶部面板（搜索框 + 状态栏）
+
         JPanel topPanel = new JPanel(new BorderLayout(5, 0));
-        
-        // 创建搜索框
         searchField = createSearchField();
         topPanel.add(searchField, BorderLayout.CENTER);
-        
-        // 状态标签
         statusLabel = new JLabel("Loading beans...", SwingConstants.LEFT);
         statusLabel.setForeground(Color.GRAY);
         topPanel.add(statusLabel, BorderLayout.EAST);
-        
-        // 创建 Bean 列表（绑定到空模型）
+
         beanList = new JBList<>(listModel);
         beanList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        beanList.setCellRenderer(new BeanCellRenderer());
         beanList.addKeyListener(new java.awt.event.KeyAdapter() {
             @Override
             public void keyPressed(java.awt.event.KeyEvent e) {
-                if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ENTER) {
-                    doOKAction();
+                if (e.getKeyCode() == java.awt.event.KeyEvent.VK_ENTER) doOKAction();
+            }
+        });
+        beanList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int idx = beanList.locationToIndex(e.getPoint());
+                if (idx >= 0 && idx < listModel.size()) {
+                    ListItem item = listModel.get(idx);
+                    if (item.isCategory()) {
+                        if (collapsedCategories.contains(item.catKey)) {
+                            collapsedCategories.remove(item.catKey);
+                        } else {
+                            collapsedCategories.add(item.catKey);
+                        }
+                        rebuildList();
+                        // restore position near the clicked category
+                        int newIdx = Math.min(idx, listModel.size() - 1);
+                        if (newIdx >= 0) beanList.setSelectedIndex(newIdx);
+                    }
                 }
             }
         });
-        
-        // 使用 FormBuilder 构建表单布局
+
         FormBuilder formBuilder = FormBuilder.createFormBuilder();
         formBuilder.addLabeledComponent("Search:", topPanel, 0, false);
         formBuilder.addComponentFillVertically(new JBScrollPane(beanList), 0);
-        
         mainPanel.add(formBuilder.getPanel(), BorderLayout.CENTER);
-        
-        // UI 显示后立即启动后台加载（优先使用缓存）
+
         SwingUtilities.invokeLater(this::loadBeansWithCache);
-        
-        // 注册文件变化监听器
         registerFileChangeListener();
-        
         return mainPanel;
     }
-    
-    /**
-     * 加载 Bean 列表（优先使用缓存，同时检查是否需要刷新）
-     */
+
+    // ---- loading ----
+
     private void loadBeansWithCache() {
-        // 首先检查是否有缓存数据
         if (getCache().hasCache()) {
-            // 立即显示缓存数据
             allBeans = getCache().getBeans();
             dataLoaded = true;
             displayBeanList(allBeans);
-            updateStatus("Showing cached beans (" + allBeans.size() + " beans)");
-            
-            // 清空搜索框，确保显示完整列表
+            updateStatus(allBeans.size() + " beans");
             searchField.setText("");
         } else {
-            // 没有缓存时，显示加载中状态
             updateStatus("Scanning beans...");
         }
-        
-        // 无论是否有缓存，都在后台异步重新扫描（检测变化）
         scanBeansInBackground();
     }
-    
-    /**
-     * 在后台刷新 Bean 列表（当检测到文件变化时）
-     */
+
     private void refreshBeansInBackground() {
         updateStatus("Checking for changes...");
         scanBeansInBackground();
     }
-    
-    /**
-     * 在后台异步扫描 Bean
-     */
+
     private void scanBeansInBackground() {
         new Task.Backgroundable(project, "Scanning Spring Beans", true) {
             private List<BeanInfo> newBeans;
-            private boolean hasChanges = false;
-            
+            private boolean hasChanges;
+
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 indicator.setIndeterminate(true);
-
                 ApplicationManager.getApplication().runReadAction(() -> {
                     newBeans = SpringBeanScanner.scanAllBeans(project);
                     hasChanges = checkForChanges(newBeans);
@@ -202,260 +204,252 @@ public class BeanSelectionDialog extends DialogWrapper {
                 ApplicationManager.getApplication().invokeLater(() -> {
                     if (newBeans != null) {
                         getCache().setBeans(newBeans);
-                        
-                        
-                        // 更新当前显示的列表
                         allBeans = newBeans;
                         dataLoaded = true;
-                        
-                        // 关键修复：无论是首次加载还是更新，都要显示 Bean 列表
-                        // 如果有变化，重新应用搜索过滤；如果没有变化或首次加载，直接显示所有 beans
                         if (hasChanges && !searchField.getText().isEmpty()) {
-                            // 有变化且搜索框不为空，应用过滤
                             updateAndFilterBeanList(allBeans);
-                            updateStatus("Updated: " + allBeans.size() + " beans");
                         } else {
-                            // 无变化或搜索框为空，直接显示所有 beans
                             displayBeanList(allBeans);
-                            String message = hasChanges ? 
-                                "Updated: " + allBeans.size() + " beans" : 
-                                allBeans.size() + " beans found";
-                            updateStatus(message);
                         }
-                        
-                        if (listModel.getSize() > 0) {
-                            beanList.setSelectedIndex(0);
-                        }
+                        updateStatus(allBeans.size() + " beans");
+                        if (listModel.getSize() > 0) beanList.setSelectedIndex(0);
                     } else {
                         updateStatus("No beans found");
                     }
                 });
             }
-            
+
             @Override
             public void onThrowable(@NotNull Throwable e) {
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    updateStatus("Error: " + e.getMessage());
-                });
+                ApplicationManager.getApplication().invokeLater(() -> updateStatus("Error: " + e.getMessage()));
             }
         }.queue();
     }
-    
-    /**
-     * 检查新旧 Bean 列表是否有变化
-     * @param newBeans 新扫描的 Bean 列表
-     * @return 如果有变化返回 true
-     */
+
     private boolean checkForChanges(List<BeanInfo> newBeans) {
         List<BeanInfo> oldBeans = getCache().getBeans();
-        
-        // 如果之前没有缓存，肯定有变化
-        if (oldBeans == null || oldBeans.isEmpty()) {
-            return true;
-        }
-        
-        // 如果数量不同，肯定有变化
-        if (newBeans.size() != oldBeans.size()) {
-            return true;
-        }
-        
-        // 检查每个 Bean 的签名是否相同
+        if (oldBeans == null || oldBeans.isEmpty()) return true;
+        if (newBeans.size() != oldBeans.size()) return true;
         for (int i = 0; i < newBeans.size(); i++) {
-            BeanInfo newBean = newBeans.get(i);
-            BeanInfo oldBean = oldBeans.get(i);
-            
-            // 比较全限定名（最可靠的方式）
-            if (!newBean.getQualifiedName().equals(oldBean.getQualifiedName())) {
-                return true;
-            }
+            if (!newBeans.get(i).getQualifiedName().equals(oldBeans.get(i).getQualifiedName())) return true;
         }
-        
-        // 没有变化
         return false;
     }
-    
-    /**
-     * 更新 Bean 列表显示（直接显示，不进行过滤）
-     * @param beans 要显示的 Bean 列表
-     */
+
+    // ---- display ----
+
     private void displayBeanList(List<BeanInfo> beans) {
         listModel.clear();
-        for (BeanInfo bean : beans) {
-            listModel.addElement(bean);
+        Map<String, List<BeanInfo>> grouped = groupByCategory(beans);
+        for (String key : CATEGORY_LABELS.keySet()) {
+            List<BeanInfo> list = grouped.remove(key);
+            if (list != null && !list.isEmpty()) {
+                String label = CATEGORY_LABELS.get(key);
+                boolean collapsed = collapsedCategories.contains(key);
+                listModel.addElement(new ListItem(arrow(collapsed) + " " + label, key, collapsed));
+                if (!collapsed) {
+                    for (BeanInfo b : list) listModel.addElement(new ListItem(b, key));
+                }
+            }
         }
-        
-        // 选中第一个
-        if (listModel.getSize() > 0) {
-            beanList.setSelectedIndex(0);
+        for (Map.Entry<String, List<BeanInfo>> e : grouped.entrySet()) {
+            if (e.getValue().isEmpty()) continue;
+            boolean collapsed = collapsedCategories.contains(e.getKey());
+            listModel.addElement(new ListItem(arrow(collapsed) + " " + e.getKey(), e.getKey(), collapsed));
+            if (!collapsed) {
+                for (BeanInfo b : e.getValue()) listModel.addElement(new ListItem(b, e.getKey()));
+            }
         }
+        if (listModel.getSize() > 1) beanList.setSelectedIndex(1);
     }
-    
-    /**
-     * 更新 Bean 列表显示并应用当前搜索过滤
-     * @param beans 要显示的 Bean 列表
-     */
+
     private void updateAndFilterBeanList(List<BeanInfo> beans) {
-        String searchText = searchField.getText().toLowerCase().trim();
-        
+        String text = searchField.getText().toLowerCase().trim();
         listModel.clear();
-        
-        if (searchText.isEmpty()) {
-            // 显示所有 beans
-            for (BeanInfo bean : beans) {
-                listModel.addElement(bean);
-            }
-        } else {
-            // 过滤 beans
-            List<BeanInfo> filtered = beans.stream()
-                .filter(b -> b.getSimpleName().toLowerCase().contains(searchText) ||
-                       b.getQualifiedName().toLowerCase().contains(searchText) ||
-                       b.getBeanType().toLowerCase().contains(searchText))
-                .collect(Collectors.toList());
-            
-            for (BeanInfo bean : filtered) {
-                listModel.addElement(bean);
+        if (text.isEmpty()) { displayBeanList(beans); return; }
+
+        collapsedCategories.clear();
+
+        List<BeanInfo> filtered = beans.stream()
+            .filter(b -> b.getSimpleName().toLowerCase().contains(text)
+                      || b.getQualifiedName().toLowerCase().contains(text)
+                      || b.getBeanType().toLowerCase().contains(text)
+                      || b.getInjectionTypeSimpleName().toLowerCase().contains(text))
+            .collect(Collectors.toList());
+
+        Map<String, List<BeanInfo>> grouped = groupByCategory(filtered);
+        for (String key : CATEGORY_LABELS.keySet()) {
+            List<BeanInfo> list = grouped.remove(key);
+            if (list != null && !list.isEmpty()) {
+                String label = CATEGORY_LABELS.get(key) + " (" + list.size() + ")";
+                listModel.addElement(new ListItem("▾  " + label, key, false));
+                for (BeanInfo b : list) listModel.addElement(new ListItem(b, key));
             }
         }
-        
-        // 设置选中第一个
-        if (listModel.getSize() > 0) {
-            beanList.setSelectedIndex(0);
+        for (Map.Entry<String, List<BeanInfo>> e : grouped.entrySet()) {
+            if (e.getValue().isEmpty()) continue;
+            listModel.addElement(new ListItem("▾  " + e.getKey() + " (" + e.getValue().size() + ")", e.getKey(), false));
+            for (BeanInfo b : e.getValue()) listModel.addElement(new ListItem(b, e.getKey()));
+        }
+        if (listModel.getSize() > 1) beanList.setSelectedIndex(1);
+    }
+
+    private static String arrow(boolean collapsed) { return collapsed ? "▸" : "▾"; }
+
+    private Map<String, List<BeanInfo>> groupByCategory(List<BeanInfo> beans) {
+        Map<String, List<BeanInfo>> map = new LinkedHashMap<>();
+        for (BeanInfo b : beans) {
+            String cat = b.getBeanType();
+            // 合并 RestController 到 Controller 类别显示
+            if ("RestController".equals(cat)) cat = "Controller";
+            map.computeIfAbsent(cat, k -> new ArrayList<>()).add(b);
+        }
+        return map;
+    }
+
+    // ---- renderer ----
+
+    private static final Font CATEGORY_FONT = new Font(Font.SANS_SERIF, Font.BOLD, 14);
+    private static final Font ITEM_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+
+    private static class BeanCellRenderer extends JLabel implements ListCellRenderer<ListItem> {
+        @Override
+        public Component getListCellRendererComponent(JList<? extends ListItem> list, ListItem item,
+                                                      int index, boolean isSelected, boolean cellHasFocus) {
+            if (item.isCategory()) {
+                // item.text = "▸ Controller" or "▾ Controller"，箭头移到右侧
+                String t = item.text;
+                String display;
+                int space = t.indexOf(' ');
+                if (space > 0 && t.length() > space + 1) {
+                    String arrow = t.substring(0, space);       // "▸" or "▾"
+                    String label = t.substring(space + 1);      // "Controller"
+                    display = "  " + label + " " + arrow;
+                } else {
+                    display = "  " + t;
+                }
+                setText(display);
+                setFont(CATEGORY_FONT);
+                setForeground(list.getForeground());
+                setBackground(isSelected ? list.getSelectionBackground() : list.getBackground());
+                setEnabled(true);
+            } else {
+                BeanInfo b = item.bean;
+                StringBuilder sb = new StringBuilder();
+                sb.append("    ").append(b.getInjectionTypeSimpleName());
+                if (b.requiresQualifier()) {
+                    sb.append("  [@Qualifier(\"").append(b.getQualifierValue()).append("\")]");
+                }
+                if (b.getCustomBeanName() != null && !b.getCustomBeanName().isEmpty()
+                    && !b.getCustomBeanName().equals(b.getFieldName())) {
+                    sb.append("  (@Bean(\"").append(b.getCustomBeanName()).append("\"))");
+                }
+                setText(sb.toString());
+
+                StringBuilder tip = new StringBuilder();
+                tip.append(b.getQualifiedName());
+                if (!b.getSimpleName().equals(b.getInjectionTypeSimpleName())) {
+                    tip.append("\n注入类型: ").append(b.getInjectionTypeQualifiedName());
+                }
+                tip.append("\n类型: ").append(b.getBeanType());
+                tip.append("\n字段名: ").append(b.getFieldName());
+                if (b.requiresQualifier()) tip.append("\nQualifier: ").append(b.getQualifierValue());
+                setToolTipText(tip.toString());
+
+                setFont(ITEM_FONT);
+                Color fg = isSelected ? list.getSelectionForeground() : new Color(0xAB, 0xAB, 0xAB);
+                setForeground(fg);
+                setBackground(isSelected ? list.getSelectionBackground() : list.getBackground());
+                setEnabled(true);
+            }
+            setOpaque(isSelected);
+            return this;
         }
     }
-    
-    /**
-     * 注册文件变化监听器（使用 IntelliJ 消息总线）
-     * 监听 Java 文件的变化来检测 Bean 的增删改
-     */
+
+    // ---- VFS listener ----
+
     private void registerFileChangeListener() {
-        if (!listenerRegistered.compareAndSet(false, true)) {
-            return; // 已经注册过了
-        }
-        
-        // 连接到项目消息总线并订阅文件变化事件
+        if (!listenerRegistered.compareAndSet(false, true)) return;
         project.getMessageBus().connect(getDisposable()).subscribe(
             VirtualFileManager.VFS_CHANGES,
             new BulkFileListener() {
                 @Override
-                public void after(@NotNull List<? extends VFileEvent> events) {
-                    handleFileChanges(events);
-                }
+                public void after(@NotNull List<? extends VFileEvent> events) { handleFileChanges(events); }
             }
         );
     }
-    
-    /**
-     * 处理文件变化事件
-     * @param events 文件变化事件列表
-     */
+
     private void handleFileChanges(@NotNull List<? extends VFileEvent> events) {
-        // 检查是否有相关的 Java 文件发生变化
-        boolean hasRelevantChanges = false;
-        
-        for (VFileEvent event : events) {
-            String path = event.getPath();
-            
-            // 只关心 Java 文件的变化
-            if (path.endsWith(".java")) {
-                // 跳过临时文件和编译输出目录
-                if (!path.contains("/build/") && 
-                    !path.contains("/target/") && 
-                    !path.contains(".class")) {
-                    hasRelevantChanges = true;
-                    break;
-                }
+        boolean relevant = false;
+        for (VFileEvent e : events) {
+            String p = e.getPath();
+            if (p.endsWith(".java") && !p.contains("/build/") && !p.contains("/target/") && !p.contains(".class")) {
+                relevant = true; break;
             }
         }
-        
-        // 如果有相关变化，标记缓存为 dirty，下次打开对话框时会刷新
-        if (hasRelevantChanges) {
-            
-            
-            // 如果对话框正在显示且数据已加载，立即刷新
-            if (isVisible() && dataLoaded) {
-                refreshBeansInBackground();
-            }
-        }
+        if (relevant && isVisible() && dataLoaded) refreshBeansInBackground();
     }
 
-    /**
-     * 更新状态文本
-     */
     private void updateStatus(String text) {
-        if (statusLabel != null) {
-            SwingUtilities.invokeLater(() -> statusLabel.setText(text));
-        }
+        if (statusLabel != null) SwingUtilities.invokeLater(() -> statusLabel.setText(text));
     }
+
+    // ---- search ----
 
     private JTextField createSearchField() {
-        JTextField textField = new JTextField();
-        textField.putClientProperty("JTextField.placeholderText", "Type to search...");
-        
-        // 添加键盘事件支持（快速导航）
-        textField.addKeyListener(new java.awt.event.KeyAdapter() {
+        JTextField tf = new JTextField();
+        tf.putClientProperty("JTextField.placeholderText", "Type to search...");
+        tf.addKeyListener(new java.awt.event.KeyAdapter() {
             @Override
             public void keyPressed(java.awt.event.KeyEvent e) {
                 if (e.getKeyCode() == java.awt.event.KeyEvent.VK_DOWN && listModel.getSize() > 0) {
-                    beanList.setSelectedIndex(0);
-                    beanList.requestFocusInWindow();
+                    beanList.setSelectedIndex(0); beanList.requestFocusInWindow();
                 }
             }
         });
-        
-        textField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                filterBeans();
-            }
-            
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                filterBeans();
-            }
-            
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                filterBeans();
-            }
+        tf.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { filterBeans(); }
+            @Override public void removeUpdate(DocumentEvent e) { filterBeans(); }
+            @Override public void changedUpdate(DocumentEvent e) { filterBeans(); }
         });
-        
-        return textField;
+        return tf;
     }
-    
+
     private void filterBeans() {
-        if (!dataLoaded || allBeans == null) {
-            return;
-        }
+        if (!dataLoaded || allBeans == null) return;
         updateAndFilterBeanList(allBeans);
     }
-    
-    public List<BeanInfo> getSelectedBeans() {
-        return selectedBeans;
+
+    private void rebuildList() {
+        String text = searchField.getText().trim();
+        if (text.isEmpty()) {
+            displayBeanList(allBeans);
+        } else {
+            updateAndFilterBeanList(allBeans);
+        }
     }
+
+    // ---- selection ----
+
+    public List<BeanInfo> getSelectedBeans() { return selectedBeans; }
 
     @Override
     protected void doOKAction() {
         if (!dataLoaded && allBeans == null) {
-            JOptionPane.showMessageDialog(
-                this.getContentPane(),
-                "Please wait while beans are loading...",
-                "Loading",
-                JOptionPane.WARNING_MESSAGE
-            );
+            JOptionPane.showMessageDialog(getContentPane(), "Please wait while beans are loading...", "Loading", JOptionPane.WARNING_MESSAGE);
             return;
         }
-
-        List<BeanInfo> selected = beanList.getSelectedValuesList();
-        if (selected != null && !selected.isEmpty()) {
-            this.selectedBeans = selected;
+        List<ListItem> selectedItems = beanList.getSelectedValuesList();
+        List<BeanInfo> beans = new ArrayList<>();
+        for (ListItem item : selectedItems) {
+            if (!item.isCategory()) beans.add(item.bean);
+        }
+        if (!beans.isEmpty()) {
+            this.selectedBeans = beans;
             super.doOKAction();
         } else {
-            JOptionPane.showMessageDialog(
-                this.getContentPane(),
-                "Please select at least one bean from the list",
-                "No Selection",
-                JOptionPane.WARNING_MESSAGE
-            );
+            JOptionPane.showMessageDialog(getContentPane(), "Please select at least one bean", "No Selection", JOptionPane.WARNING_MESSAGE);
         }
     }
 }

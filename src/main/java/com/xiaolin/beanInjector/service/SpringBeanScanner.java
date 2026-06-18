@@ -314,6 +314,7 @@ public class SpringBeanScanner {
             if (qn.endsWith("Service")) return "Service";
             if (qn.endsWith("Repository")) return "Repository";
             if (qn.endsWith("Configuration")) return "Configuration";
+            if (qn.equals("org.apache.ibatis.annotations.Mapper")) return "Mapper";
         }
         return "Component";
     }
