@@ -8,6 +8,7 @@ import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.openapi.vfs.newvfs.BulkFileListener;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
+import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.ui.FormBuilder;
@@ -118,7 +119,7 @@ public class BeanSelectionDialog extends DialogWrapper {
     @Override
     protected JComponent createCenterPanel() {
         JPanel mainPanel = new JPanel(new BorderLayout(10, 10));
-        mainPanel.setPreferredSize(new Dimension(650, 450));
+        mainPanel.setPreferredSize(new Dimension(800, 500));
         listModel = new DefaultListModel<>();
 
         JPanel topPanel = new JPanel(new BorderLayout(5, 0));
@@ -313,7 +314,8 @@ public class BeanSelectionDialog extends DialogWrapper {
 
     private static String arrow(boolean collapsed) { return collapsed ? "▸" : "▾"; }
     private static String escapeHtml(String s) {
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;");
     }
 
     private Map<String, List<BeanInfo>> groupByCategory(List<BeanInfo> beans) {
@@ -332,18 +334,28 @@ public class BeanSelectionDialog extends DialogWrapper {
     private static final Font CATEGORY_FONT = new Font(Font.SANS_SERIF, Font.BOLD, 14);
     private static final Font ITEM_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
 
+    /** 主题适配的辅助文字颜色 */
+    private static final Color SUBTLE_COLOR = new JBColor(
+        new Color(0x25, 0x25, 0x25),    // light theme
+        new Color(0xC4, 0xC4, 0xC4));   // dark theme
+
+    private static String subtleHex() {
+        Color c = SUBTLE_COLOR;
+        return String.format("#%02x%02x%02x", c.getRed(), c.getGreen(), c.getBlue());
+    }
+
     private static class BeanCellRenderer extends JLabel implements ListCellRenderer<ListItem> {
         @Override
         public Component getListCellRendererComponent(JList<? extends ListItem> list, ListItem item,
                                                       int index, boolean isSelected, boolean cellHasFocus) {
             if (item.isCategory()) {
                 String t = item.text;
+                // 箭头统一使用 ▶ / ▼（兼容性更好）
                 String label;
                 int space = t.indexOf(' ');
-                if (space > 0 && t.length() > space + 1) {
-                    String arrow = t.substring(0, space);
+                if (space > 0) {
                     label = t.substring(space + 1);
-                    setText("  " + label + " " + arrow);
+                    setText("  " + label + " " + t.substring(0, space));
                 } else {
                     setText("  " + t);
                 }
@@ -363,13 +375,18 @@ public class BeanSelectionDialog extends DialogWrapper {
                     left.append(" (@Bean(\"").append(b.getCustomBeanName()).append("\"))");
                 }
                 String right = b.getQualifiedName();
-                int tableWidth = (list.getWidth() > 0 ? list.getWidth() : 600) - 25;
-                // white-space:nowrap prevents text wrapping when window shrinks
-                String html = "<html><table width=\"" + tableWidth
+                // 使用计算宽度确保右列始终紧贴列表右侧
+                int w = list.getWidth();
+                if (w <= 0 && list.getParent() instanceof JViewport) {
+                    w = ((JViewport) list.getParent()).getWidth();
+                }
+                int tableW = Math.max(w - 20, 400);
+                String html = "<html><table width=\"" + tableW
                     + "\" cellpadding=\"0\" cellspacing=\"0\" style=\"white-space:nowrap\">"
                     + "<tr><td align=\"left\">"
-                    + "&nbsp;&nbsp;" + escapeHtml(left.toString()) + "</td>"
-                    + "<td align=\"right\"><font color=\"#ababab\">" + escapeHtml(right) + "</font></td>"
+                    + "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;" + escapeHtml(left.toString()) + "</td>"
+                    + "<td align=\"right\"><span style=\"color:" + subtleHex() + "\">"
+                    + escapeHtml(right) + "</span></td>"
                     + "</tr></table></html>";
                 setText(html);
 
@@ -384,7 +401,7 @@ public class BeanSelectionDialog extends DialogWrapper {
                 setToolTipText(tip.toString());
 
                 setFont(ITEM_FONT);
-                Color fg = isSelected ? list.getSelectionForeground() : new Color(0xAB, 0xAB, 0xAB);
+                Color fg = isSelected ? list.getSelectionForeground() : SUBTLE_COLOR;
                 setForeground(fg);
                 setBackground(isSelected ? list.getSelectionBackground() : list.getBackground());
                 setEnabled(true);

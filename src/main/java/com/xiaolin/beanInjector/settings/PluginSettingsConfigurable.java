@@ -1,17 +1,25 @@
 package com.xiaolin.beanInjector.settings;
 
-import com.intellij.openapi.options.Configurable;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.util.messages.Topic;
 import com.intellij.util.ui.JBUI;
+import org.jetbrains.annotations.NonNls;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
 import java.awt.*;
 
-/** Settings page is always English regardless of plugin language setting. */
-public class PluginSettingsConfigurable implements Configurable {
+/** Settings page — always English, searchable via Ctrl+Shift+A. */
+public class PluginSettingsConfigurable implements SearchableConfigurable {
+
+    @NotNull @NonNls
+    @Override
+    public String getId() { return "com.xiaolin.beanInjector.settings"; }
 
     private JComboBox<String> languageCombo;
     private JBCheckBox componentBox, controllerBox, serviceBox, repositoryBox, mapperBox, beanBox, configBox;
@@ -134,14 +142,18 @@ public class PluginSettingsConfigurable implements Configurable {
         s.setConstructorLombokEnabled(ctorLombokBox.isSelected());
         s.setConstructorExplicitEnabled(ctorExplicitBox.isSelected());
 
-        // safety net
+        // safety net: reset to defaults if everything is disabled
         if (s.noBeanTypeEnabled() || s.noInjectionEnabled()) {
             Messages.showWarningDialog("All options disabled. Resetting to defaults.", "Spring Bean Injector");
-            resetToDefaults(s);
+            applyDefaults(s);
         }
+
+        // notify UI to refresh (language/bean type change)
+        ApplicationManager.getApplication().getMessageBus()
+            .syncPublisher(SETTINGS_CHANGED_TOPIC).run();
     }
 
-    private void resetToDefaults(PluginSettings s) {
+    private void applyDefaults(PluginSettings s) {
         componentBox.setSelected(true);   s.setComponentEnabled(true);
         controllerBox.setSelected(true);  s.setControllerEnabled(true);
         serviceBox.setSelected(true);     s.setServiceEnabled(true);
@@ -154,6 +166,9 @@ public class PluginSettingsConfigurable implements Configurable {
         ctorLombokBox.setSelected(true);       s.setConstructorLombokEnabled(true);
         ctorExplicitBox.setSelected(true);     s.setConstructorExplicitEnabled(true);
     }
+
+    public static final Topic<Runnable> SETTINGS_CHANGED_TOPIC =
+        Topic.create("SpringBeanInjectorSettingsChanged", Runnable.class);
 
     @Override
     public void reset() {
