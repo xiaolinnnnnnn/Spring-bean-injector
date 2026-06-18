@@ -263,12 +263,31 @@ public class SpringBeanScanner {
 
     // ======================== 注解值提取 ========================
 
+    /** Spring 注解中用于显式声明 bean 名称的属性名 */
+    private static final Set<String> BEAN_NAME_ATTRIBUTES = Set.of("value", "name");
+
+    /**
+     * 从类级别 Spring 原型注解中提取显式 bean 名称。
+     * 仅检查 Spring stereotype 注解（@Component/@Service 等），
+     * 避免如 @RequestMapping("/path") 等无关注解的 value 被误识别为 bean 名。
+     */
     private static String extractAnnotationValue(PsiClass clazz) {
         for (PsiAnnotation a : clazz.getAnnotations()) {
-            String v = extractStringAttribute(a, "value");
-            if (v != null) return v;
+            String qn = a.getQualifiedName();
+            if (qn == null) continue;
+            if (!isStereotypeAnnotation(qn)) continue;
+            for (String attr : BEAN_NAME_ATTRIBUTES) {
+                String v = extractStringAttribute(a, attr);
+                if (v != null) return v;
+            }
         }
         return null;
+    }
+
+    private static boolean isStereotypeAnnotation(String qn) {
+        return qn.endsWith("Component") || qn.endsWith("Service")
+            || qn.endsWith("Controller") || qn.endsWith("RestController")
+            || qn.endsWith("Repository") || qn.endsWith("Configuration");
     }
 
     private static String extractBeanAnnotationName(PsiAnnotation beanAnno) {

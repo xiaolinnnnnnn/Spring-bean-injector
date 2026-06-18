@@ -67,12 +67,9 @@ public final class BeanNameGenerator {
         return generateFieldName(className);
     }
 
-    /**
-     * 校验自定义名称是否为合法 Java 标识符。如果不合法，
-     * 将非法字符替换为下划线后返回；如果替换后仍不合法则退回类名策略。
-     */
     private static String validateAndSanitize(String name, String fallbackClassName) {
-        // 快速路径：已经是合法的 Java 标识符
+        if (name == null || name.isEmpty()) return generateFieldName(fallbackClassName);
+
         if (Character.isJavaIdentifierStart(name.charAt(0))) {
             boolean valid = true;
             for (int i = 1; i < name.length(); i++) {
@@ -84,14 +81,11 @@ public final class BeanNameGenerator {
             if (valid) return name;
         }
 
-        // 清理非法字符
         StringBuilder sb = new StringBuilder(name.length());
         for (int i = 0; i < name.length(); i++) {
             char c = name.charAt(i);
             if (i == 0 ? Character.isJavaIdentifierStart(c) : Character.isJavaIdentifierPart(c)) {
                 sb.append(c);
-            } else {
-                sb.append('_');
             }
         }
         String sanitized = sb.toString();
