@@ -20,4 +20,4 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "test-demo"
+rootProject.name = "Spring-bean-injector"
