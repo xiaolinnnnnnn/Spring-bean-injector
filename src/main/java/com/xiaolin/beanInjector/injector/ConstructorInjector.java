@@ -11,6 +11,7 @@ import com.intellij.psi.PsiElementFactory;
 import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiModifierList;
+import com.intellij.psi.PsiParameter;
 import com.intellij.psi.codeStyle.CodeStyleManager;
 import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.util.PsiUtil;
@@ -115,7 +116,10 @@ public class ConstructorInjector {
      */
     private static void mergeIntoConstructor(PsiElementFactory factory, PsiMethod ctor,
                                              BeanInfo beanInfo, String fieldName) {
-        // 在参数列表末尾添加新参数（含 @Qualifier 如果需要）
+        // 检查同名参数是否已存在
+        for (PsiParameter p : ctor.getParameterList().getParameters()) {
+            if (fieldName.equals(p.getName())) return; // already exists, skip
+        }
         String qualifier = beanInfo.requiresQualifier()
             ? "@Qualifier(\"" + beanInfo.getQualifierValue() + "\") " : "";
         String paramText = qualifier + beanInfo.getInjectionTypeSimpleName() + " " + fieldName;

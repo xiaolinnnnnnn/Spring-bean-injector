@@ -331,8 +331,10 @@ public class BeanSelectionDialog extends DialogWrapper {
 
     // ---- renderer ----
 
-    private static final Font CATEGORY_FONT = new Font(Font.SANS_SERIF, Font.BOLD, 14);
-    private static final Font ITEM_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+    private static final Font CATEGORY_FONT =
+        UIManager.getFont("Label.font").deriveFont(Font.BOLD, 14f);
+    private static final Font ITEM_FONT =
+        UIManager.getFont("Label.font").deriveFont(Font.PLAIN, 13f);
 
     /** 主题适配的辅助文字颜色 */
     private static final Color SUBTLE_COLOR = new JBColor(
@@ -380,7 +382,7 @@ public class BeanSelectionDialog extends DialogWrapper {
                 if (w <= 0 && list.getParent() instanceof JViewport) {
                     w = ((JViewport) list.getParent()).getWidth();
                 }
-                int tableW = Math.max(w - 20, 400);
+                int tableW = Math.max(w - 20, 500);
                 String html = "<html><table width=\"" + tableW
                     + "\" cellpadding=\"0\" cellspacing=\"0\" style=\"white-space:nowrap\">"
                     + "<tr><td align=\"left\">"

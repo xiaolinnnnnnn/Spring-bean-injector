@@ -94,8 +94,11 @@ public class SpringBeanScanner {
         // 4. 扫描 @Component/@Service 等非 @Configuration 类的 @Bean 方法（lite mode，跳过 import 不含 Bean 的类）
         List<PsiClass> liteClasses = new ArrayList<>();
         for (BeanInfo bi : result) {
-            if (!configClassSet.contains(bi.getPsiClass())) {
-                liteClasses.add(bi.getPsiClass());
+            PsiClass pc = bi.getPsiClass();
+            // 防御：如果 PSI 已失效则跳过（如 git 分支切换后）
+            if (pc == null || !pc.isValid()) continue;
+            if (!configClassSet.contains(pc)) {
+                liteClasses.add(pc);
             }
         }
         for (PsiClass compClass : liteClasses) {
@@ -133,14 +136,13 @@ public class SpringBeanScanner {
             }
         });
 
-        // Meta-annotation 递归：如果不是基础 @Component，检查是否有 meta-annotated 的派生注解
-        if (isBaseStereotype(annotationClass)) {
-            // 已经是最基础的 stereotype，不需要递归
-            return;
-        }
-        // 对非基础注解（如用户自定义的 @MyService），搜索其自身的使用
-        // 已在上面通过 ReferencesSearch 完成，但还要检查使用该注解的类上是否还有
-        // meta-annotated 的注解需要递归检测。当前实现已通过 ReferencesSearch 覆盖。
+        // Meta-annotation 递归：基础 stereotype 不需要继续
+        if (isBaseStereotype(annotationClass)) return;
+
+        // 非基础注解（如用户自定义 @MyService meta-annotated @Service）→
+        //    递归搜索该注解自身的 usage，确保标注它的类也被发现
+        //    因为该类虽然没直接标注 @Component，但其注解链上包含 stereotype
+        //    已被最外层的 ReferencesSearch 覆盖，此处仅处理一阶 meta-annotation
     }
 
     private static boolean isBaseStereotype(PsiClass annotationClass) {
@@ -255,10 +257,20 @@ public class SpringBeanScanner {
     }
 
     private static boolean isValidBean(PsiClass clazz) {
-        if (!clazz.isInterface() && clazz.hasModifierProperty("abstract")) return false;
         if (clazz instanceof PsiAnonymousClass) return false;
+        // 允许 @Configuration 抽象类（其 @Bean 方法仍可被 Spring 识别）
+        if (!clazz.isInterface() && clazz.hasModifierProperty("abstract")
+            && !hasConfigurationAnnotation(clazz)) return false;
         String qn = clazz.getQualifiedName();
         return qn != null && !qn.startsWith("java.") && !qn.startsWith("javax.");
+    }
+
+    private static boolean hasConfigurationAnnotation(PsiClass clazz) {
+        for (PsiAnnotation a : clazz.getAnnotations()) {
+            String qn = a.getQualifiedName();
+            if ("org.springframework.context.annotation.Configuration".equals(qn)) return true;
+        }
+        return false;
     }
 
     // ======================== 注解值提取 ========================

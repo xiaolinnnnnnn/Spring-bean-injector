@@ -8,13 +8,24 @@ import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElementFactory;
 import com.intellij.psi.PsiField;
 import com.intellij.psi.codeStyle.CodeStyleManager;
+import com.intellij.psi.search.GlobalSearchScope;
 import com.xiaolin.beanInjector.model.BeanInfo;
 import com.xiaolin.beanInjector.util.PsiUtil;
 
 public class FieldInjector {
 
     private static final String AUTOWIRED_ANNOTATION = "org.springframework.beans.factory.annotation.Autowired";
-    private static final String RESOURCE_ANNOTATION = "javax.annotation.Resource";
+    private static final String RESOURCE_JAVAX = "javax.annotation.Resource";
+    private static final String RESOURCE_JAKARTA = "jakarta.annotation.Resource";
+
+    /** 探测 classpath 上可用的 @Resource 实现 */
+    private static String resolveResourceAnnotation(Project project) {
+        if (JavaPsiFacade.getInstance(project)
+                .findClass(RESOURCE_JAKARTA, GlobalSearchScope.allScope(project)) != null) {
+            return RESOURCE_JAKARTA;
+        }
+        return RESOURCE_JAVAX;
+    }
     private static final String QUALIFIER_ANNOTATION = "org.springframework.beans.factory.annotation.Qualifier";
 
     public static void injectField(Project project, Editor editor, PsiClass psiClass, BeanInfo beanInfo) {
@@ -44,7 +55,8 @@ public class FieldInjector {
                     PsiUtil.addImportIfNecessary(psiClass, QUALIFIER_ANNOTATION, project);
                 }
             } else {
-                PsiUtil.addImportIfNecessary(psiClass, RESOURCE_ANNOTATION, project);
+                String resourceAnno = resolveResourceAnnotation(project);
+                PsiUtil.addImportIfNecessary(psiClass, resourceAnno, project);
             }
             CodeStyleManager.getInstance(project).reformat(psiClass);
             PsiField refreshed = psiClass.findFieldByName(fieldName, false);
