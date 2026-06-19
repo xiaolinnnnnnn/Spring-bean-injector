@@ -8,71 +8,83 @@
     <name>Spring Bean Injector</name>
 
     <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
-    <vendor email="2023571659@qq.com" url="https://github.com/shuaitongfan-dotcom">xiaolin</vendor>
+    <vendor email="shuaitongfan@gmail.com" url="https://github.com/xiaolinnnnnnn">xiaolin</vendor>
 
     <!-- Description of the plugin displayed on the Plugin Page and IDE Plugin Manager.
          Simple HTML elements (text formatting, paragraphs, and lists) can be added inside of <![CDATA[ ]]> tag.
          Guidelines: https://plugins.jetbrains.com/docs/marketplace/plugin-overview-page.html#plugin-description -->
     <description><![CDATA[
     <h1>Spring Bean Injector</h1>
-    <p>本插件由小林开发</p>
-    <p>A IntelliJ IDEA plugin for automatically injecting Spring Beans into your classes.</p>
-    
-    <h2>Features:</h2>
+    <p>Right-click → inject Spring Beans instantly. Field Injection, Constructor Injection, smart scanning, @Qualifier auto-detection, categorized UI, i18n, and customizable settings.</p>
+
+    <h2>Features</h2>
     <ul>
-        <li><strong>Currently supported beans:</strong> Spring native beans and Mybatis's @Mapper</li>
-        <li><strong>Field Injection:</strong> Inject beans using @Autowired annotation with a single click</li>
-        <li><strong>Constructor Injection:</strong> Inject beans using Lombok's @RequiredArgsConstructor annotation with private final fields</li>
-        <li><strong>Smart Bean Scanning:</strong> Automatically scan all Spring native Beans in the package of the current startup class of the project and its sub-packages</li>
-        <li><strong>Search Functionality:</strong> Quick search to find the bean you need</li>
-        <li><strong>Duplicate Prevention:</strong> Prevents duplicate field injection</li>
+        <li><b>Bean Scanning</b> — @Component, @Service, @Controller, @RestController, @Repository, @Configuration, @Bean methods (Configuration + lite mode), MyBatis @Mapper, custom annotation registration</li>
+        <li><b>Field Injection</b> — @Autowired or @Resource (auto-detects javax vs jakarta)</li>
+        <li><b>Constructor Injection</b> — Lombok @RequiredArgsConstructor or explicit constructor (auto-merge into existing constructors)</li>
+        <li><b>@Qualifier Support</b> — auto-detected when multiple beans share the same injection type; always placed on constructor parameters (not fields) for explicit constructor injection</li>
+        <li><b>Interface-aware Injection</b> — if the bean class implements exactly one non-JDK interface, injection uses the interface type</li>
+        <li><b>Duplicate Prevention</b> — skips already-injected fields; numeric suffix for naming conflicts</li>
+        <li><b>Categorized Collapsible List</b> — Controller / Service / Repository / Mapper / Third-party Bean / Configuration / Component with expand/collapse</li>
+        <li><b>Search & Filter</b> — real-time search; fully-qualified class names right-aligned per row</li>
+        <li><b>Smart Naming</b> — I-prefix stripping (IUserService→userService), JavaBeans decapitalization, @Bean name support</li>
+        <li><b>Batch Injection</b> — multi-select and inject several beans at once</li>
+        <li><b>Settings</b> — Tools → Spring Bean Injector: Language (English/Chinese), Bean Type Filter, Injection Method Filter</li>
+        <li><b>i18n</b> — English & Chinese UI; technical terms (@Autowired, @Qualifier, category names) remain unlocalized</li>
     </ul>
-    
-    <h2>How to Use:</h2>
+
+    <h2>Usage</h2>
     <ol>
-        <li>Use the shortcut Shift+D or right-click anywhere in a Java class file</li>
-        <li>Select "Injecting a bean in Spring"</li>
-        <li>Choose between "Field Injection" or "Constructor injection"</li>
-        <li>Search and select the bean you want to inject</li>
-        <li>The plugin will automatically add the necessary annotations and imports</li>
+        <li>Right-click in a Java class or press <b>Alt+A</b></li>
+        <li>Select injection type from popup</li>
+        <li>Search and pick target bean(s)</li>
+        <li>Annotations, imports and fields are generated automatically</li>
     </ol>
-    
-    <h2>Requirements:</h2>
-    <ul>
-        <li>Spring project</li>
-        <li>Lombok (for constructor injection)</li>
-    </ul>
-    
+
     <hr/>
-    
+
     <h1>Spring Bean 注入器</h1>
-    <p>一款用于在类中自动注入 Spring Bean 的 IntelliJ IDEA 插件。</p>
-    
-    <h2>功能特性：</h2>
+    <p>右键 → 快速注入 Spring Bean。支持字段注入、构造器注入、智能扫描、@Qualifier 自动标记、分类 UI、国际化、自定义设置。</p>
+
+    <h2>功能</h2>
     <ul>
-        <li><strong>当前支持的 Bean：</strong>Spring 原生 Bean 和 MyBatis 的 @Mapper 接口</li>
-        <li><strong>字段注入：</strong>一键使用 @Autowired 注解注入 Bean</li>
-        <li><strong>构造器注入：</strong>使用 Lombok 的 @RequiredArgsConstructor 注解进行私有最终字段注入</li>
-        <li><strong>智能 Bean 扫描：</strong>自动扫描项目启动类所在包及其子包下的所有 Spring 原生 Bean</li>
-        <li><strong>搜索功能：</strong>快速搜索找到你需要的 Bean</li>
-        <li><strong>重复注入防护：</strong>防止重复注入同一个 Bean</li>
+        <li><b>Bean 扫描</b> — @Component, @Service, @Controller, @RestController, @Repository, @Configuration, @Bean（含 lite mode）, MyBatis @Mapper, 自定义注解</li>
+        <li><b>字段注入</b> — @Autowired 或 @Resource（自动识别 javax/jakarta）</li>
+        <li><b>构造器注入</b> — Lombok @RequiredArgsConstructor 或显式构造函数（自动合并已有构造器）</li>
+        <li><b>@Qualifier</b> — 同注入类型多实现时自动添加；显式构造函数模式下仅在参数上添加</li>
+        <li><b>接口感知注入</b> — 实现类仅有一个业务接口时以接口类型注入</li>
+        <li><b>重复防护</b> — 已注入字段跳过；命名冲突追加数字后缀</li>
+        <li><b>分类折叠列表</b> — Controller / Service / Repository / Mapper / 第三方Bean / Configuration / Component，支持折叠展开</li>
+        <li><b>搜索过滤</b> — 实时搜索；每行右侧显示全限定类名</li>
+        <li><b>智能命名</b> — I 前缀剥离 (IUserService→userService)，标准命名，@Bean 名支持</li>
+        <li><b>批量注入</b> — 多选同时注入</li>
+        <li><b>设置</b> — Tools → Spring Bean Injector：语言、Bean 类型过滤、注入方式过滤</li>
+        <li><b>国际化</b> — 中英文界面；专有名词不翻译</li>
     </ul>
-    
-    <h2>使用方法：</h2>
+
+    <h2>使用</h2>
     <ol>
-        <li>使用快捷键 Shift+D 或在 Java 文件中右键点击</li>
-        <li>选择 "Injecting a bean in Spring"（注入 Spring Bean）</li>
-        <li>选择 "Field Injection"（字段注入）或 "Constructor injection"（构造器注入）</li>
-        <li>搜索并选择要注入的 Bean</li>
-        <li>插件会自动添加必要的注解和导入语句</li>
+        <li>右键 Java 类 或 按 <b>Alt+A</b></li>
+        <li>选择注入方式</li>
+        <li>搜索并选择目标 Bean（可多选）</li>
+        <li>注解、导入和字段自动生成</li>
     </ol>
-    
-    <h2>使用要求：</h2>
-    <ul>
-        <li>Spring 项目</li>
-        <li>Lombok（用于构造器注入）</li>
-    </ul>
   ]]></description>
+
+    <change-notes><![CDATA[
+    <h3>1.0.0 — Initial Release</h3>
+    <ul>
+        <li>Spring stereotype + @Bean method + MyBatis @Mapper scanning, custom annotation support</li>
+        <li>Field Injection (@Autowired / @Resource, javax/jakarta auto-detect)</li>
+        <li>Constructor Injection (Lombok @RequiredArgsConstructor / explicit constructor with auto-merge)</li>
+        <li>@Qualifier auto-detection, interface-aware injection, duplicate prevention</li>
+        <li>Categorized collapsible bean list with real-time search, tooltips, batch selection</li>
+        <li>Smart naming (I-prefix stripping, JavaBeans decapitalization, @Bean name support)</li>
+        <li>Settings UI — language (EN/ZH), bean type filter, injection method filter</li>
+        <li>i18n with technical term preservation</li>
+        <li>Project-scoped caching, VFS change listener, theme-aware UI</li>
+    </ul>
+    ]]></change-notes>
 
     <!-- Product and plugin compatibility requirements.
          Read more: https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html -->
@@ -93,10 +105,10 @@
         <action id="com.xiaolin.beanInjector.actions.SpringBeanInjectAction"
                 class="com.xiaolin.beanInjector.actions.SpringBeanInjectAction"
                 text="Injecting a Bean in Spring"
-                description="Inject Spring beans using Field or Constructor injection"
+                description="Inject Spring beans using @Autowired, @Resource, Lombok or explicit constructor"
                 icon="/icons/bean.svg">
-            <!-- 添加快捷键绑定 Shift+D -->
-            <keyboard-shortcut keymap="$default" first-keystroke="shift D"/>
+            <!-- Shortcut: Alt+A -->
+            <keyboard-shortcut keymap="$default" first-keystroke="alt A"/>
             
             <!-- 添加到编辑器右键菜单 -->
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
